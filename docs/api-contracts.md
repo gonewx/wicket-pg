@@ -10,7 +10,7 @@
 | `migrations` | `github.com/gonewx/wicket-pg/migrations` | schema 迁移入口 |
 | `tests/conformance` | `github.com/gonewx/wicket-pg/tests/conformance` | 契约套件接入（测试用，宿主一般不需要） |
 
-依赖：`github.com/gonewx/wicket v0.15.0`（三套契约套件 `SuiteVersion` 均为 `6.0.0`；`session.Store` 的 `RenewSession` / `TouchSession` 自 v0.15.0 起进入端口；`DeviceFlowStore.TakeByDeviceCode` 与设备流 / CIBA 更新方法的 `expectedVersion` 参数自 v0.13.0 起；`RemoveOnlineRefreshTokensBySession` 自 v0.10.0 起进入端口；`TakeAuthorizationCode` 与 7 个 ByClient / BySession 方法自 wicket v0.5.0 起进入端口，`RemoveDeviceCodesBySession` 与可选端口 `storage.PushedAuthorizationRequestStore` 自 v0.8.0 起；`storage.ClientRegistrationStore` 与 `storage.ClientOriginLookup` 自 v0.5.0 起进入端口，v0.8.0 的动态客户端注册特性起要求显式注入）、`github.com/jackc/pgx/v5 v5.10.0`。
+依赖：`github.com/gonewx/wicket v0.15.0`（三套契约套件 `SuiteVersion` 均为 `6.0.0`；`session.Store` 的 `RenewSession` / `TouchSession` 自 v0.15.0 起进入端口；`DeviceFlowStore.TakeByDeviceCode` 与设备流 / CIBA 更新方法的 `expectedVersion` 参数自 v0.13.0 起；`RemoveOnlineRefreshTokensBySession` 自 v0.10.0 起进入端口；`TakeAuthorizationCode` 与 7 个 ByClient / BySession 方法自 wicket v0.5.0 起进入端口，`RemoveDeviceCodesBySession` 与可选端口 `storage.PushedAuthorizationRequestStore` 自 v0.8.0 起；`storage.ClientRegistrationStore` 与 `storage.ClientOriginLookup` 自 v0.5.0 起进入端口，v0.8.0 的动态客户端注册特性起要求显式注入）、`github.com/jackc/pgx/v5 v5.13.0`。
 
 ## 二、store 包
 
@@ -31,7 +31,8 @@ func NewKeyRecordStore(pool *pgxpool.Pool, logger *slog.Logger) *KeyRecordStore
 ```
 
 - `pool` 为宿主所有：构造器不创建、不关闭，store 不实现 `io.Closer`。
-- `logger` 可 nil，回退 `slog.Default()`。
+- `logger` 可 nil，回退 `slog.Default()`。操作失败时记一条 Error（方法名 + SQLSTATE 或 Go 错误类型），哨兵错误与调用方取消不记。
+- 查找键含 NUL 或非法 UTF-8 时按未命中处理，不发 SQL。
 
 ### 授权码（`storage.AuthorizationCodeStore`）
 
@@ -66,7 +67,7 @@ func (s *RefreshTokenStore) ConformsTo() string
 func (s *ReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle string, token *models.Token) error  // insert-only
 func (s *ReferenceTokenStore) GetReferenceToken(ctx context.Context, handle string) (*models.Token, error)
 func (s *ReferenceTokenStore) RemoveReferenceToken(ctx context.Context, handle string) error
-func (s *ReferenceTokenStore) RemoveReferenceTokens(ctx context.Context, subjectId, clientId string) error  // 按 subject + client 对吊销（payload 扫描）
+func (s *ReferenceTokenStore) RemoveReferenceTokens(ctx context.Context, subjectId, clientId string) error  // 按 subject + client 对吊销（client_id 列定位，payload 匹配 subject）
 func (s *ReferenceTokenStore) RemoveReferenceTokensByClient(ctx context.Context, clientId string) (int, error)  // AD-13
 func (s *ReferenceTokenStore) RemoveReferenceTokensBySession(ctx context.Context, sessionId string) (int, error)  // session 取 Token.SessionId()（sid claim）
 func (s *ReferenceTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error)
@@ -90,9 +91,9 @@ func (s *UserConsentStore) ConformsTo() string
 ```go
 func (s *PersistedGrantStore) Store(ctx context.Context, grant *models.PersistedGrant) error  // ON CONFLICT (key) upsert
 func (s *PersistedGrantStore) Get(ctx context.Context, key string) (*models.PersistedGrant, error)
-func (s *PersistedGrantStore) GetAll(ctx context.Context, filter *storage.PersistedGrantFilter) ([]*models.PersistedGrant, error)  // subject/session/client/type 过滤
+func (s *PersistedGrantStore) GetAll(ctx context.Context, filter *storage.PersistedGrantFilter) ([]*models.PersistedGrant, error)  // subject/session/client/type 过滤；nil 或无任何条件的 filter 返回错误
 func (s *PersistedGrantStore) Remove(ctx context.Context, key string) error
-func (s *PersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.PersistedGrantFilter) error
+func (s *PersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.PersistedGrantFilter) error  // 同上，nil 或无条件时报错且不删除
 func (s *PersistedGrantStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error)
 func (s *PersistedGrantStore) ConformsTo() string
 ```
@@ -189,7 +190,7 @@ func (s *KeyRecordStore) ConformsTo() string  // 无清理方法（密钥退役�
 ## 三、migrations 包
 
 ```go
-func Up(ctx context.Context, pool *pgxpool.Pool) error    // 按版本顺序应用全部未应用迁移，幂等
+func Up(ctx context.Context, pool *pgxpool.Pool) error    // 按版本顺序应用全部未应用迁移，幂等，可并发调用；未知版本返 ErrUnknownVersion
 func Down(ctx context.Context, pool *pgxpool.Pool) error  // 逆序回滚已应用迁移，未迁移库为 no-op
 ```
 

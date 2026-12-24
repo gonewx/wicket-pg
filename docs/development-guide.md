@@ -95,5 +95,4 @@ GOWORK=off go test ./tests/e2e/...
 ## 八、已留档的技术债（deferred-work）
 
 - 门禁探针子进程无显式超时；Windows 下 `go test -c` 产物无 `.exe` 后缀（CI 为 Linux，潜伏问题）。
-- 迁移并发 `Up` 无 advisory lock。
 - ~~`go 1.27rc1` directive 对 dependabot/gopls 的摩擦~~ —— 已消除：Go 1.27.0 发布后 `go.mod` 与 `ci.yml` 两处已去 rc（2026-08-21）。

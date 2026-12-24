@@ -15,7 +15,7 @@
 |---|---|---|---|---|
 | `authorization_codes` | `handle` PK | `client_id`, `session_id`（可空，000004）, `expires_at` | 授权码 | 句柄取用 + 原子取出（`TakeAuthorizationCode`）+ 按 client / session 移除 + 过期清理 |
 | `refresh_tokens` | `handle` PK | `client_id`, `session_id`（可空，000004）, `expires_at`, `version` | 刷新令牌 | `version` 版本守卫（expectedVersion）；`UpdateRefreshToken` 同语句刷新定位列 |
-| `reference_tokens` | `handle` PK | `client_id`, `session_id`（可空，000004，`session_id` 取 `sid` claim）, `expires_at` | 引用令牌 | 按 client / session 移除走定位列；按 subject + client 对吊销仍走 payload 扫描（subject 不落列，有意为之） |
+| `reference_tokens` | `handle` PK | `client_id`, `session_id`（可空，000004，`session_id` 取 `sid` claim）, `expires_at` | 引用令牌 | 按 client / session 移除走定位列；按 subject + client 对吊销以 `client_id` 列定位、解码 payload 匹配 subject |
 | `user_consents` | `(subject_id, client_id)` 复合 PK | `expires_at` | 用户同意 | 自然键 upsert（ON CONFLICT）；按 client 移除走 000004 新增的 `client_id` 单列索引 |
 | `persisted_grants` | `key` PK | `subject_id`, `session_id`, `client_id`, `type`, `expires_at` | 持久化 grant | 四维过滤真实列 + 批量吊销 |
 | `device_codes` | `handle` PK + `user_code` 唯一 | `user_code`, `session_id`（可空，000004）, `version`（000007）, `expires_at` | 设备流 | 双码（device/user）双读路径；`UpdateByUserCode` 为 `version` 守卫条件 UPDATE，同语句刷新 `session_id`；`TakeByDeviceCode` 原子取出 |
@@ -53,6 +53,5 @@
 
 ## 六、已知风险（deferred-work 留档）
 
-- 并发 `Up` 无 advisory lock：多实例并发启动可能 PK 冲突（幂等仅串行成立）。
 - `schema_migrations` 表名与 golang-migrate 默认表同名：共用库宿主 `CREATE TABLE IF NOT EXISTS` 静默 no-op 后 INSERT 缺列失败。
 - 000004 回填只在迁移事务内执行一次：执行前须停掉所有旧版本写入方；payload 含 `\u0000` 会让整个事务回滚。升级步骤、NUL 预检与回退见 [deployment-guide.md](./deployment-guide.md) 第六节。

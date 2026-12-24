@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file; releases before
 
 ## [Unreleased]
 
+### Security
+
+- Requires pgx v5.13.0 (0.5.0 requires v5.10.0). pgx v5.12.0 fixes GHSA-j38q-h3ph-jjpq and GHSA-95fj-3fxw-g62g, v5.13.0 fixes GHSA-w9rp-vfrh-q8vv.
+- The README and the deployment guide state that hosts using `KeyRecordStore` must enable wicket's data protection with a key of their own. Without it, the signing key can be recovered from one `key_records` row.
+
+### Changed
+
+- `PersistedGrantStore.GetAll` and `RemoveAll` return an error for a nil filter or one without any condition. Before, such a filter selected every grant, and `RemoveAll` deleted them all.
+- `migrations.Up` and `migrations.Down` return the new `migrations.ErrUnknownVersion`, and change nothing, when `schema_migrations` records a version the build does not carry. A host rolled back to an older build no longer starts on a newer schema.
+- A failed store operation is logged at Error level with the store method and the SQLSTATE or Go error type, without handles or stored content. Missing records, duplicates, version conflicts and cancelled callers are not logged.
+
+### Fixed
+
+- `ReferenceTokenStore.RemoveReferenceTokens` reads only the rows of the given client, through the `client_id` index. Before, it decoded the whole table, and one undecodable record of any client failed every revocation.
+- Several hosts can call `migrations.Up` at the same time; before, all but one could fail on an empty database or with a migration pending. Builds up to 0.5.0 do not take the lock.
+- Looking up a handle that contains a NUL or invalid UTF-8 returns the not-found error (an empty slice from `FindClientsByAllowedOrigin`) instead of a database error.
+- Writes work with pgx's `exec` and `simple_protocol` query modes, which failed with SQLSTATE 22P02.
+
 ## [0.5.0] - 2026-11-27
 
 This release targets wicket v0.15.0 and requires it; hosts that stay on wicket v0.10.0 through v0.12.0 keep using 0.4.0. There is no release for wicket v0.13.0 or v0.14.0 (suite 5.0.0). It adds migration `000007`; the go directive stays `go 1.27`.

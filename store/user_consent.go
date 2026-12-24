@@ -39,7 +39,8 @@ func NewUserConsentStore(pool *pgxpool.Pool, logger *slog.Logger) *UserConsentSt
 // replaces the stored record, refreshing both expires_at and payload so no
 // stale column survives. A nil Expiration stores NULL in expires_at, marking
 // the record as never expiring.
-func (s *UserConsentStore) StoreUserConsent(ctx context.Context, consent *models.Consent) error {
+func (s *UserConsentStore) StoreUserConsent(ctx context.Context, consent *models.Consent) (err error) {
+	defer s.logFailure("UserConsentStore.StoreUserConsent", &err)
 	payload, err := s.codec.encode(consent)
 	if err != nil {
 		return fmt.Errorf("store user consent payload: %w", err)
@@ -59,9 +60,10 @@ func (s *UserConsentStore) StoreUserConsent(ctx context.Context, consent *models
 // caller may mutate the returned value without affecting the store. A
 // missing pair fails with storage.ErrNotFound; the record is never
 // (nil, nil).
-func (s *UserConsentStore) GetUserConsent(ctx context.Context, subjectId, clientId string) (*models.Consent, error) {
+func (s *UserConsentStore) GetUserConsent(ctx context.Context, subjectId, clientId string) (_ *models.Consent, err error) {
+	defer s.logFailure("UserConsentStore.GetUserConsent", &err)
 	var payload []byte
-	err := s.pool.QueryRow(ctx,
+	err = s.pool.QueryRow(ctx,
 		"SELECT payload FROM user_consents WHERE subject_id = $1 AND client_id = $2",
 		subjectId, clientId).Scan(&payload)
 	if err != nil {
@@ -77,7 +79,8 @@ func (s *UserConsentStore) GetUserConsent(ctx context.Context, subjectId, client
 
 // GetAllUserConsents returns every consent stored for subjectId. An empty
 // result is an empty, non-nil slice with a nil error.
-func (s *UserConsentStore) GetAllUserConsents(ctx context.Context, subjectId string) ([]*models.Consent, error) {
+func (s *UserConsentStore) GetAllUserConsents(ctx context.Context, subjectId string) (_ []*models.Consent, err error) {
+	defer s.logFailure("UserConsentStore.GetAllUserConsents", &err)
 	rows, err := s.pool.Query(ctx,
 		"SELECT payload FROM user_consents WHERE subject_id = $1", subjectId)
 	if err != nil {
@@ -106,8 +109,9 @@ func (s *UserConsentStore) GetAllUserConsents(ctx context.Context, subjectId str
 
 // RemoveUserConsent deletes the consent for the pair. Removing a pair that
 // is not present is a successful no-op.
-func (s *UserConsentStore) RemoveUserConsent(ctx context.Context, subjectId, clientId string) error {
-	_, err := s.pool.Exec(ctx,
+func (s *UserConsentStore) RemoveUserConsent(ctx context.Context, subjectId, clientId string) (err error) {
+	defer s.logFailure("UserConsentStore.RemoveUserConsent", &err)
+	_, err = s.pool.Exec(ctx,
 		"DELETE FROM user_consents WHERE subject_id = $1 AND client_id = $2",
 		subjectId, clientId)
 	if err != nil {
@@ -123,7 +127,8 @@ func (s *UserConsentStore) RemoveUserConsent(ctx context.Context, subjectId, cli
 // (0, nil) without issuing SQL: client_id is NOT NULL and a consent with an
 // empty ClientId is stored as the empty string, so this short circuit is what
 // keeps such consents from being selected.
-func (s *UserConsentStore) RemoveUserConsentsByClient(ctx context.Context, clientId string) (int, error) {
+func (s *UserConsentStore) RemoveUserConsentsByClient(ctx context.Context, clientId string) (_ int, err error) {
+	defer s.logFailure("UserConsentStore.RemoveUserConsentsByClient", &err)
 	if clientId == "" {
 		return 0, nil
 	}
@@ -142,7 +147,8 @@ func (s *UserConsentStore) RemoveUserConsentsByClient(ctx context.Context, clien
 // many were removed. Records with NULL expires_at (never expiring) are left
 // untouched. It reclaims space only; expiry judgement remains on the core
 // side, so no clock function appears in the SQL.
-func (s *UserConsentStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
+func (s *UserConsentStore) RemoveExpired(ctx context.Context, cutoff time.Time) (_ int, err error) {
+	defer s.logFailure("UserConsentStore.RemoveExpired", &err)
 	tag, err := s.pool.Exec(ctx,
 		"DELETE FROM user_consents WHERE expires_at IS NOT NULL AND expires_at < $1", cutoff)
 	if err != nil {

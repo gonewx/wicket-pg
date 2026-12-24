@@ -36,7 +36,8 @@ func NewAuthorizationCodeStore(pool *pgxpool.Pool, logger *slog.Logger) *Authori
 // storage.ErrDuplicateHandle and the stored record is left unchanged. The
 // code's client and session are written to the client_id / session_id
 // locator columns (empty values as NULL).
-func (s *AuthorizationCodeStore) StoreAuthorizationCode(ctx context.Context, handle string, code *models.AuthorizationCode) error {
+func (s *AuthorizationCodeStore) StoreAuthorizationCode(ctx context.Context, handle string, code *models.AuthorizationCode) (err error) {
+	defer s.logFailure("AuthorizationCodeStore.StoreAuthorizationCode", &err)
 	payload, err := s.codec.encode(code)
 	if err != nil {
 		return fmt.Errorf("store authorization code payload: %w", err)
@@ -56,9 +57,13 @@ func (s *AuthorizationCodeStore) StoreAuthorizationCode(ctx context.Context, han
 // caller may mutate the returned value without affecting the store. A
 // missing handle fails with storage.ErrNotFound; the record is never
 // (nil, nil).
-func (s *AuthorizationCodeStore) GetAuthorizationCode(ctx context.Context, handle string) (*models.AuthorizationCode, error) {
+func (s *AuthorizationCodeStore) GetAuthorizationCode(ctx context.Context, handle string) (_ *models.AuthorizationCode, err error) {
+	defer s.logFailure("AuthorizationCodeStore.GetAuthorizationCode", &err)
+	if !storableText(handle) {
+		return nil, storage.ErrNotFound
+	}
 	var payload []byte
-	err := s.pool.QueryRow(ctx,
+	err = s.pool.QueryRow(ctx,
 		"SELECT payload FROM authorization_codes WHERE handle = $1", handle).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
@@ -73,8 +78,9 @@ func (s *AuthorizationCodeStore) GetAuthorizationCode(ctx context.Context, handl
 
 // RemoveAuthorizationCode deletes the code under handle. Removing a handle
 // that is not present is a successful no-op.
-func (s *AuthorizationCodeStore) RemoveAuthorizationCode(ctx context.Context, handle string) error {
-	_, err := s.pool.Exec(ctx,
+func (s *AuthorizationCodeStore) RemoveAuthorizationCode(ctx context.Context, handle string) (err error) {
+	defer s.logFailure("AuthorizationCodeStore.RemoveAuthorizationCode", &err)
+	_, err = s.pool.Exec(ctx,
 		"DELETE FROM authorization_codes WHERE handle = $1", handle)
 	if err != nil {
 		return fmt.Errorf("remove authorization code: %w", err)
@@ -96,9 +102,13 @@ func (s *AuthorizationCodeStore) RemoveAuthorizationCode(ctx context.Context, ha
 // committed but before the returned row is read: any error other than
 // storage.ErrNotFound may mean the code was already consumed, and a retry
 // then misses with storage.ErrNotFound.
-func (s *AuthorizationCodeStore) TakeAuthorizationCode(ctx context.Context, handle string) (*models.AuthorizationCode, error) {
+func (s *AuthorizationCodeStore) TakeAuthorizationCode(ctx context.Context, handle string) (_ *models.AuthorizationCode, err error) {
+	defer s.logFailure("AuthorizationCodeStore.TakeAuthorizationCode", &err)
+	if !storableText(handle) {
+		return nil, storage.ErrNotFound
+	}
 	var payload []byte
-	err := s.pool.QueryRow(ctx,
+	err = s.pool.QueryRow(ctx,
 		"DELETE FROM authorization_codes WHERE handle = $1 RETURNING payload", handle).Scan(&payload)
 	if err != nil {
 		return nil, fmt.Errorf("take authorization code: %w", mapReadErr(err, storage.ErrNotFound))
@@ -116,7 +126,8 @@ func (s *AuthorizationCodeStore) TakeAuthorizationCode(ctx context.Context, hand
 // locator column and returns how many rows were removed. Zero matches return
 // (0, nil). An empty clientId returns (0, nil) without issuing SQL, so
 // records without a client are never selected.
-func (s *AuthorizationCodeStore) RemoveAuthorizationCodesByClient(ctx context.Context, clientId string) (int, error) {
+func (s *AuthorizationCodeStore) RemoveAuthorizationCodesByClient(ctx context.Context, clientId string) (_ int, err error) {
+	defer s.logFailure("AuthorizationCodeStore.RemoveAuthorizationCodesByClient", &err)
 	if clientId == "" {
 		return 0, nil
 	}
@@ -135,7 +146,8 @@ func (s *AuthorizationCodeStore) RemoveAuthorizationCodesByClient(ctx context.Co
 // authorization_codes.session_id locator column and returns how many rows
 // were removed. Zero matches return (0, nil). An empty sessionId returns (0,
 // nil) without issuing SQL, so records without a session are never selected.
-func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySession(ctx context.Context, sessionId string) (int, error) {
+func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySession(ctx context.Context, sessionId string) (_ int, err error) {
+	defer s.logFailure("AuthorizationCodeStore.RemoveAuthorizationCodesBySession", &err)
 	if sessionId == "" {
 		return 0, nil
 	}
@@ -153,7 +165,8 @@ func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySession(ctx context.C
 // (a record with expires_at == cutoff is kept), and returns how many were
 // removed. It reclaims space only; expiry judgement remains on the core
 // side, so no clock function appears in the SQL.
-func (s *AuthorizationCodeStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
+func (s *AuthorizationCodeStore) RemoveExpired(ctx context.Context, cutoff time.Time) (_ int, err error) {
+	defer s.logFailure("AuthorizationCodeStore.RemoveExpired", &err)
 	tag, err := s.pool.Exec(ctx,
 		"DELETE FROM authorization_codes WHERE expires_at IS NOT NULL AND expires_at < $1", cutoff)
 	if err != nil {

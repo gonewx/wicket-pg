@@ -142,7 +142,11 @@ NO_PROXY="*" HTTP_PROXY="" HTTPS_PROXY="" gh <command>
 宿主注意（已知风险，deferred-work 留档）：
 
 - **连接池生命周期**：本仓 store 不创建也不关闭 pool，也不实现 `io.Closer`——宿主必须自己 `pool.Close()`。
-- **多实例并发迁移**：并发 `Up` 无 advisory lock，多实例同时启动可能 PK 冲突；建议单实例迁移或自行加锁。
+- **多实例并发迁移**：`Up` 与 `Down` 的每个事务都先取按 schema 区分的 advisory lock，并在锁内复查版本，多个实例可以同时调用 `Up`。只有各实例都是含此锁的版本时才成立；从 v0.5.0 及更早版本滚动升级时，旧实例不取锁。
+- **旧构建遇到新 schema**：`schema_migrations` 中有当前构建不认识的版本时，`Up` 与 `Down` 返回 `migrations.ErrUnknownVersion`，不做任何改动。应用新迁移后要回退二进制，须先按该迁移的 down 文件回退 schema 并删除对应记账行。
+- **签名密钥保护**：使用 `KeyRecordStore` 的宿主必须在 `Freeze()` 之前、写入第一条密钥记录之前调用 `cfg.EnableDataProtection()` 与 `cfg.SetDataProtectionKey(key)`。wicket 默认的数据保护只做编码，能读到一行 `key_records` 或备份的人就能还原签名私钥。`key` 至少 32 个随机字节，所有实例共用同一把，存放在数据库之外；不设置时 wicket 每次启动随机生成，重启后或其他实例都读不出已有记录。
+- **失败日志**：store 操作失败时在注入的 logger 上记一条 Error（`store operation failed`，含 `op`、`sqlstate` 或 `error_type`），不含句柄与记录内容。wicket 只记 store 错误的 Go 类型，告警应以这条日志为准。未命中、重复、版本冲突与调用方取消不记。
+- **PgBouncer**：不支持预编译语句的部署可把 pgx 的 `DefaultQueryExecMode` 设为 `exec` 或 `simple_protocol`，各 store 的写入在两种模式下都可用（由 `tests/e2e/hardening_e2e_test.go` 锁住；未接真实 PgBouncer 验证）。
 - **表名冲突**：`schema_migrations` 与 golang-migrate 默认表同名；共用库宿主注意。
 - **清理入口**：宿主自行按需调用各 store 的 `RemoveExpired(ctx, cutoff)`（显式一次性回收，返回计数），适配器不起后台任务。从 v0.1.x 升级的宿主，在完成 6.4 的刷新令牌回填之前，不要对刷新令牌调用 `RemoveExpired`。开启 PAR 的宿主应定期调用 `PushedAuthorizationRequestStore.RemoveExpired(ctx, cutoff)`，cutoff 取当前时间即可（`RetentionExpiration` 已含交互往返宽限）：PAR 记录写入频繁，wicket 不会替宿主回收。`ClientRegistrationStore` 没有回收方法：注册客户端没有服务端生命周期，删除只留墓碑行（不含 secret 哈希与注册访问令牌摘要），墓碑永久占住 client id。
 - **`migrations.Down` 是全量拆除**：它对所有已应用迁移逆序执行 down 文件，包括 `000001`（DROP 全部表），会删除所有表和数据。它不是回退单个迁移的手段，生产库不要调用。

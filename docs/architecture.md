@@ -130,7 +130,7 @@ erDiagram
 
 ## 五、migrations 包
 
-- `//go:embed *.sql` 嵌入全部迁移，`Up(ctx, pool)` 按版本顺序逐文件在**单连接**上执行（保持 search_path），每文件一个事务，记账 `schema_migrations(version, applied_at)`；重复调用幂等。
+- `//go:embed *.sql` 嵌入全部迁移，`Up(ctx, pool)` 按版本顺序逐文件在**单连接**上执行（保持 search_path），每文件一个事务，记账 `schema_migrations(version, applied_at)`；重复调用幂等。每个事务先取按 schema 区分的 advisory lock 并在锁内复查版本，多实例可并发调用；库中有本构建不认识的版本时返回 `ErrUnknownVersion`。
 - `Down(ctx, pool)` 逆序回滚；未迁移过的库是 no-op。
 - DDL 不写 schema 名，全部相对连接当前 search_path——宿主与测试工厂可钉专属 schema（e2e 已验证 `public` 无泄漏）。
 
@@ -152,7 +152,7 @@ flowchart LR
 ## 七、关键不变量（改动红线）
 
 1. 首参 `context.Context`；不在适配器内自造 `context.Background()`/`TODO()`，不自设超时。
-2. 日志走注入 `*slog.Logger`；**凭据物料（令牌、句柄、密钥、secret）禁止落任何级别日志**，只记存在性与标识符前缀。
+2. 日志走注入 `*slog.Logger`；**凭据物料（令牌、句柄、密钥、secret）禁止落任何级别日志**，只记存在性与标识符前缀。每个导出的 store 方法以命名返回值 `err` 配 `defer s.logFailure(...)` 记失败，不记服务端错误文本。
 3. 默认 insert-only；句柄碰撞返 `ErrDuplicateHandle`；`expectedVersion` 冲突返 `ErrVersionConflict`。
 4. 迁移与清理**不起后台 goroutine**。
 5. SQL 永不出现时钟函数；`RemoveExpired` 统一形态 `DELETE ... WHERE <列> IS NOT NULL AND <列> < $cutoff`（PAR 的 `retention_expiration` 为 `NOT NULL` 列，写作 `DELETE ... WHERE retention_expiration < $cutoff`）。
@@ -166,5 +166,5 @@ flowchart LR
 
 ## 八、依赖与演进
 
-- 依赖树全部是已发布版本（wicket v0.15.0、pgx v5.10.0、yaml.v3 测试用），无 go.work 搭桥。
-- 已识别风险（deferred-work 留档）：并发 `Up` 无 advisory lock（多实例并发启动 PK 冲突）；`schema_migrations` 表名与 golang-migrate 默认表同名冲突。`go 1.27rc1` directive 对 dependabot/gopls 的生态摩擦已消除（Go 1.27.0 发布后两处去 rc，2026-08-21）。
+- 依赖树全部是已发布版本（wicket v0.15.0、pgx v5.13.0、yaml.v3 测试用），无 go.work 搭桥。
+- 已识别风险（deferred-work 留档）：`schema_migrations` 表名与 golang-migrate 默认表同名冲突。`go 1.27rc1` directive 对 dependabot/gopls 的生态摩擦已消除（Go 1.27.0 发布后两处去 rc，2026-08-21）。

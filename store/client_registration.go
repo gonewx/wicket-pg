@@ -60,7 +60,7 @@ type clientRegistrationPayload struct {
 // client id, the payload container and the visible column copies.
 type clientRegistrationWrite struct {
 	clientId string
-	payload  []byte
+	payload  string
 	digest   string
 	time     time.Time
 	origins  []string
@@ -128,7 +128,8 @@ func (s *ClientRegistrationStore) decodeClientRegistration(payload []byte, revis
 // Revision passed in is ignored. The write is a plain INSERT: the primary
 // key rejects a client id that is registered or tombstoned with
 // storage.ErrDuplicateHandle, leaving the stored row unchanged.
-func (s *ClientRegistrationStore) RegisterClient(ctx context.Context, registration *models.ClientRegistration) (int, error) {
+func (s *ClientRegistrationStore) RegisterClient(ctx context.Context, registration *models.ClientRegistration) (_ int, err error) {
+	defer s.logFailure("ClientRegistrationStore.RegisterClient", &err)
 	w, err := s.prepareClientRegistration("register client", registration)
 	if err != nil {
 		return 0, err
@@ -148,12 +149,16 @@ func (s *ClientRegistrationStore) RegisterClient(ctx context.Context, registrati
 // clientId. A missing or removed client id fails with storage.ErrNotFound;
 // the record is never (nil, nil). A payload that fails to decode is a
 // wrapped decode error, not storage.ErrNotFound.
-func (s *ClientRegistrationStore) FindClientRegistration(ctx context.Context, clientId string) (*models.ClientRegistration, error) {
+func (s *ClientRegistrationStore) FindClientRegistration(ctx context.Context, clientId string) (_ *models.ClientRegistration, err error) {
+	defer s.logFailure("ClientRegistrationStore.FindClientRegistration", &err)
+	if !storableText(clientId) {
+		return nil, storage.ErrNotFound
+	}
 	var (
 		payload  []byte
 		revision int64
 	)
-	err := s.pool.QueryRow(ctx,
+	err = s.pool.QueryRow(ctx,
 		"SELECT payload, revision FROM client_registrations WHERE client_id = $1 AND NOT removed",
 		clientId).Scan(&payload, &revision)
 	if err != nil {
@@ -187,7 +192,8 @@ func (s *ClientRegistrationStore) FindClientById(ctx context.Context, clientId s
 // zero-row outcome is re-checked: a missing or removed client id fails with
 // storage.ErrNotFound, a revision mismatch with storage.ErrVersionConflict.
 // Either failure leaves the stored row unchanged.
-func (s *ClientRegistrationStore) UpdateClientRegistration(ctx context.Context, registration *models.ClientRegistration, expectedRevision int) (int, error) {
+func (s *ClientRegistrationStore) UpdateClientRegistration(ctx context.Context, registration *models.ClientRegistration, expectedRevision int) (_ int, err error) {
+	defer s.logFailure("ClientRegistrationStore.UpdateClientRegistration", &err)
 	w, err := s.prepareClientRegistration("update client registration", registration)
 	if err != nil {
 		return 0, err
@@ -214,7 +220,8 @@ func (s *ClientRegistrationStore) UpdateClientRegistration(ctx context.Context, 
 // empties the allowed origins. A zero-row outcome is re-checked: a missing
 // or already removed client id fails with storage.ErrNotFound, a revision
 // mismatch with storage.ErrVersionConflict.
-func (s *ClientRegistrationStore) RemoveClientRegistration(ctx context.Context, clientId string, expectedRevision int) error {
+func (s *ClientRegistrationStore) RemoveClientRegistration(ctx context.Context, clientId string, expectedRevision int) (err error) {
+	defer s.logFailure("ClientRegistrationStore.RemoveClientRegistration", &err)
 	tag, err := s.pool.Exec(ctx,
 		"UPDATE client_registrations SET removed = true, payload = NULL, registration_access_token_digest = NULL, "+
 			"allowed_cors_origins = '{}' "+
@@ -254,7 +261,11 @@ func (s *ClientRegistrationStore) missOrConflict(ctx context.Context, clientId s
 // case, port and trailing slash all count). Removed clients never match;
 // Enabled is not filtered. A miss returns an empty, non-nil slice. A payload
 // that fails to decode is a wrapped decode error.
-func (s *ClientRegistrationStore) FindClientsByAllowedOrigin(ctx context.Context, origin string) ([]*models.Client, error) {
+func (s *ClientRegistrationStore) FindClientsByAllowedOrigin(ctx context.Context, origin string) (_ []*models.Client, err error) {
+	defer s.logFailure("ClientRegistrationStore.FindClientsByAllowedOrigin", &err)
+	if !storableText(origin) {
+		return []*models.Client{}, nil
+	}
 	rows, err := s.pool.Query(ctx,
 		"SELECT payload, revision FROM client_registrations WHERE allowed_cors_origins @> ARRAY[$1]::text[] AND NOT removed",
 		origin)

@@ -17,7 +17,12 @@
 // 23505 (unique violation) maps to the port family's duplicate sentinel,
 // pgx.ErrNoRows maps to the port family's missing sentinel, and every other
 // infrastructure error is wrapped with %w for errors.Is. Single-record reads
-// never return (nil, nil).
+// never return (nil, nil). A lookup key that PostgreSQL text cannot hold (a
+// NUL or invalid UTF-8) reads as missing.
+//
+// A failure that is not one of the port families' sentinels, nor a cancelled
+// caller, is logged once at Error level with the method name and the SQLSTATE
+// or Go error type, never with a handle, a payload or the server's message.
 //
 // List methods return an empty, non-nil slice (e.g. []*Xxx{}) when the query
 // matches nothing; they do not return a sentinel error for an empty result.

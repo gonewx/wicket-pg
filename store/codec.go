@@ -29,18 +29,24 @@ type payloadCodec struct{}
 // encode serializes v to JSON, base64-encodes those bytes into the container
 // payload field, and serializes the container itself. A []byte model field is
 // therefore base64-encoded twice: once by encoding/json and once here. The
-// round trip is lossless.
-func (payloadCodec) encode(v any) ([]byte, error) {
+// round trip is lossless. The result is a string because query exec modes
+// that do not ask the server for parameter types send a []byte as bytea,
+// which the jsonb payload columns reject.
+func (payloadCodec) encode(v any) (string, error) {
 	model, err := json.Marshal(v)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	container := payloadContainer{
 		Version:       payloadVersion,
 		DataProtected: false,
 		Payload:       base64.StdEncoding.EncodeToString(model),
 	}
-	return json.Marshal(container)
+	encoded, err := json.Marshal(container)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
 }
 
 // decode reverses encode: it parses the container, base64-decodes the

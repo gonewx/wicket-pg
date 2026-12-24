@@ -39,7 +39,8 @@ func NewKeyRecordStore(pool *pgxpool.Pool, logger *slog.Logger) *KeyRecordStore 
 // mutate the returned value without affecting the store: every read decodes
 // the payload afresh. A missing handle fails with keymgmt.ErrRecordNotFound;
 // the record is never (nil, nil).
-func (s *KeyRecordStore) Get(ctx context.Context, handle string) (*keymgmt.Record, error) {
+func (s *KeyRecordStore) Get(ctx context.Context, handle string) (_ *keymgmt.Record, err error) {
+	defer s.logFailure("KeyRecordStore.Get", &err)
 	// The keymgmt suite requires a canceled read to surface the exact
 	// missing sentinel. pgx fails a query under a canceled context with a
 	// wrapped context.Canceled, which no error mapping can turn into
@@ -48,7 +49,7 @@ func (s *KeyRecordStore) Get(ctx context.Context, handle string) (*keymgmt.Recor
 		return nil, keymgmt.ErrRecordNotFound
 	}
 	var payload []byte
-	err := s.pool.QueryRow(ctx,
+	err = s.pool.QueryRow(ctx,
 		"SELECT payload FROM key_records WHERE handle = $1", handle).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, keymgmt.ErrRecordNotFound)
@@ -68,7 +69,8 @@ func (s *KeyRecordStore) Get(ctx context.Context, handle string) (*keymgmt.Recor
 // unchanged. The stored copy carries version 1 and the caller's record.Version
 // is written back with the same value; the caller object is untouched on
 // failure.
-func (s *KeyRecordStore) Create(ctx context.Context, record *keymgmt.Record) error {
+func (s *KeyRecordStore) Create(ctx context.Context, record *keymgmt.Record) (err error) {
+	defer s.logFailure("KeyRecordStore.Create", &err)
 	enc := *record
 	enc.Version = 1
 	payload, err := s.codec.encode(&enc)
@@ -77,7 +79,7 @@ func (s *KeyRecordStore) Create(ctx context.Context, record *keymgmt.Record) err
 	}
 	_, err = s.pool.Exec(ctx,
 		"INSERT INTO key_records (handle, public_id, phase, version, payload) VALUES ($1, $2, $3, 1, $4)",
-		record.Handle, record.PublicID, record.Phase, payload)
+		record.Handle, record.PublicID, string(record.Phase), payload)
 	if err != nil {
 		return mapDuplicateErr(err, keymgmt.ErrDuplicateKey)
 	}
@@ -94,7 +96,8 @@ func (s *KeyRecordStore) Create(ctx context.Context, record *keymgmt.Record) err
 // keymgmt.ErrRecordNotFound, a version mismatch with
 // keymgmt.ErrVersionConflict. Either failure leaves the stored record and
 // the caller object untouched.
-func (s *KeyRecordStore) Update(ctx context.Context, record *keymgmt.Record, expectedVersion uint64) error {
+func (s *KeyRecordStore) Update(ctx context.Context, record *keymgmt.Record, expectedVersion uint64) (err error) {
+	defer s.logFailure("KeyRecordStore.Update", &err)
 	// The version column is bigint: expectedVersion+1 must stay inside the
 	// int64 range. Unreachable in practice; defensive (AD-3).
 	if expectedVersion >= math.MaxInt64 {
@@ -108,7 +111,7 @@ func (s *KeyRecordStore) Update(ctx context.Context, record *keymgmt.Record, exp
 	}
 	tag, err := s.pool.Exec(ctx,
 		"UPDATE key_records SET version = version + 1, public_id = $2, phase = $3, payload = $4 WHERE handle = $1 AND version = $5",
-		record.Handle, record.PublicID, record.Phase, payload, expectedVersion)
+		record.Handle, record.PublicID, string(record.Phase), payload, expectedVersion)
 	if err != nil {
 		return mapDuplicateErr(err, keymgmt.ErrDuplicateKey)
 	}
@@ -133,7 +136,8 @@ func (s *KeyRecordStore) Update(ctx context.Context, record *keymgmt.Record, exp
 // present fails with keymgmt.ErrRecordNotFound — unlike every other store in
 // this package, a missing delete is not a no-op: the keymgmt suite requires
 // the exact sentinel.
-func (s *KeyRecordStore) Delete(ctx context.Context, handle string) error {
+func (s *KeyRecordStore) Delete(ctx context.Context, handle string) (err error) {
+	defer s.logFailure("KeyRecordStore.Delete", &err)
 	tag, err := s.pool.Exec(ctx,
 		"DELETE FROM key_records WHERE handle = $1", handle)
 	if err != nil {
@@ -149,7 +153,8 @@ func (s *KeyRecordStore) Delete(ctx context.Context, handle string) error {
 // List returns an independent copy of every stored record, in an empty but
 // non-nil slice when the store holds none. Each row is decoded afresh, so
 // mutating a returned record never affects the store.
-func (s *KeyRecordStore) List(ctx context.Context) ([]*keymgmt.Record, error) {
+func (s *KeyRecordStore) List(ctx context.Context) (_ []*keymgmt.Record, err error) {
+	defer s.logFailure("KeyRecordStore.List", &err)
 	rows, err := s.pool.Query(ctx, "SELECT payload FROM key_records")
 	if err != nil {
 		return nil, fmt.Errorf("query key records: %w", err)

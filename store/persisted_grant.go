@@ -41,7 +41,8 @@ func NewPersistedGrantStore(pool *pgxpool.Pool, logger *slog.Logger) *PersistedG
 // expires_at, and the payload — so no stale column survives. A nil
 // Expiration stores NULL in expires_at, marking the record as never
 // expiring.
-func (s *PersistedGrantStore) Store(ctx context.Context, grant *models.PersistedGrant) error {
+func (s *PersistedGrantStore) Store(ctx context.Context, grant *models.PersistedGrant) (err error) {
+	defer s.logFailure("PersistedGrantStore.Store", &err)
 	payload, err := s.codec.encode(grant)
 	if err != nil {
 		return fmt.Errorf("store persisted grant payload: %w", err)
@@ -63,9 +64,13 @@ func (s *PersistedGrantStore) Store(ctx context.Context, grant *models.Persisted
 // Get returns an independent copy of the stored grant. The caller may
 // mutate the returned value without affecting the store. A missing key
 // fails with storage.ErrNotFound; the record is never (nil, nil).
-func (s *PersistedGrantStore) Get(ctx context.Context, key string) (*models.PersistedGrant, error) {
+func (s *PersistedGrantStore) Get(ctx context.Context, key string) (_ *models.PersistedGrant, err error) {
+	defer s.logFailure("PersistedGrantStore.Get", &err)
+	if !storableText(key) {
+		return nil, storage.ErrNotFound
+	}
 	var payload []byte
-	err := s.pool.QueryRow(ctx,
+	err = s.pool.QueryRow(ctx,
 		"SELECT payload FROM persisted_grants WHERE key = $1", key).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
@@ -80,13 +85,15 @@ func (s *PersistedGrantStore) Get(ctx context.Context, key string) (*models.Pers
 
 // GetAll returns every grant matching filter, with each condition that is
 // set ANDed together (a zero-length multi-value slice does not filter).
-// An empty result is an empty, non-nil slice with a nil error.
-func (s *PersistedGrantStore) GetAll(ctx context.Context, filter *storage.PersistedGrantFilter) ([]*models.PersistedGrant, error) {
-	where, args := s.buildFilter(filter)
-	query := "SELECT payload FROM persisted_grants"
-	if where != "" {
-		query += " WHERE " + where
+// An empty result is an empty, non-nil slice with a nil error. A nil filter
+// or one without any condition is an error.
+func (s *PersistedGrantStore) GetAll(ctx context.Context, filter *storage.PersistedGrantFilter) (_ []*models.PersistedGrant, err error) {
+	defer s.logFailure("PersistedGrantStore.GetAll", &err)
+	if err := filter.Validate(); err != nil {
+		return nil, fmt.Errorf("persisted grant filter: %w", err)
 	}
+	where, args := s.buildFilter(filter)
+	query := "SELECT payload FROM persisted_grants WHERE " + where
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list persisted grants: %w", err)
@@ -114,8 +121,9 @@ func (s *PersistedGrantStore) GetAll(ctx context.Context, filter *storage.Persis
 
 // Remove deletes the grant under key. Removing a key that is not present
 // is a successful no-op.
-func (s *PersistedGrantStore) Remove(ctx context.Context, key string) error {
-	_, err := s.pool.Exec(ctx,
+func (s *PersistedGrantStore) Remove(ctx context.Context, key string) (err error) {
+	defer s.logFailure("PersistedGrantStore.Remove", &err)
+	_, err = s.pool.Exec(ctx,
 		"DELETE FROM persisted_grants WHERE key = $1", key)
 	if err != nil {
 		return fmt.Errorf("remove persisted grant: %w", err)
@@ -127,13 +135,15 @@ func (s *PersistedGrantStore) Remove(ctx context.Context, key string) error {
 // RemoveAll deletes every grant matching filter, with the same condition
 // semantics as GetAll — both share buildFilter so a batch revocation and
 // the listing that precedes it cannot drift apart. A filter matching
-// nothing is a successful no-op.
-func (s *PersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.PersistedGrantFilter) error {
-	where, args := s.buildFilter(filter)
-	query := "DELETE FROM persisted_grants"
-	if where != "" {
-		query += " WHERE " + where
+// nothing is a successful no-op. A nil filter or one without any condition
+// is an error and removes nothing.
+func (s *PersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.PersistedGrantFilter) (err error) {
+	defer s.logFailure("PersistedGrantStore.RemoveAll", &err)
+	if err := filter.Validate(); err != nil {
+		return fmt.Errorf("persisted grant filter: %w", err)
 	}
+	where, args := s.buildFilter(filter)
+	query := "DELETE FROM persisted_grants WHERE " + where
 	tag, err := s.pool.Exec(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("remove persisted grants: %w", err)
@@ -147,7 +157,8 @@ func (s *PersistedGrantStore) RemoveAll(ctx context.Context, filter *storage.Per
 // many were removed. Records with NULL expires_at (never expiring) are
 // left untouched. It reclaims space only; expiry judgement remains on the
 // core side, so no clock function appears in the SQL.
-func (s *PersistedGrantStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
+func (s *PersistedGrantStore) RemoveExpired(ctx context.Context, cutoff time.Time) (_ int, err error) {
+	defer s.logFailure("PersistedGrantStore.RemoveExpired", &err)
 	tag, err := s.pool.Exec(ctx,
 		"DELETE FROM persisted_grants WHERE expires_at IS NOT NULL AND expires_at < $1", cutoff)
 	if err != nil {
@@ -164,12 +175,9 @@ func (s *PersistedGrantStore) ConformsTo() string {
 // buildFilter renders the WHERE clause and arguments for the persisted
 // grant filter. Every condition that is set participates, ANDed together:
 // a single value is an equality on its column, a non-empty multi-value
-// list is a column = ANY($n) with the slice bound natively. A nil or
-// all-empty filter yields no conditions, matching every grant.
+// list is a column = ANY($n) with the slice bound natively. The
+// caller has validated the filter, so at least one condition is set.
 func (s *PersistedGrantStore) buildFilter(filter *storage.PersistedGrantFilter) (string, []any) {
-	if filter == nil {
-		return "", nil
-	}
 	conditions := make([]string, 0, 6)
 	args := make([]any, 0, 6)
 	add := func(cond string, arg any) {

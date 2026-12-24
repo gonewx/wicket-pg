@@ -413,7 +413,7 @@ func TestE2EPersistedGrantMultiValueFilter(t *testing.T) {
 	if err := s.RemoveAll(t.Context(), &storage.PersistedGrantFilter{ClientIds: []string{"client-a"}}); err != nil {
 		t.Fatalf("RemoveAll by ClientIds: %v", err)
 	}
-	all, err = s.GetAll(t.Context(), nil)
+	all, err = s.GetAll(t.Context(), &storage.PersistedGrantFilter{ClientIds: []string{"client-a", "client-b"}})
 	if err != nil {
 		t.Fatalf("GetAll after RemoveAll: %v", err)
 	}
@@ -451,7 +451,7 @@ func TestE2EPersistedGrantRemoveAllNoMatchIsNoOp(t *testing.T) {
 		t.Fatalf("Remove on missing key: %v", err)
 	}
 
-	all, err := s.GetAll(t.Context(), nil)
+	all, err := s.GetAll(t.Context(), &storage.PersistedGrantFilter{SubjectId: "subject-keep"})
 	if err != nil {
 		t.Fatalf("GetAll after no-op removes: %v", err)
 	}

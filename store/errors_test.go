@@ -87,6 +87,17 @@ func TestMapReadErrWrappedNoRowsPenetrates(t *testing.T) {
 	}
 }
 
+func TestStorableText(t *testing.T) {
+	for value, want := range map[string]bool{
+		"": true, "handle-1": true, "句柄": true,
+		"abc\x00def": false, "abc\xff\xfe": false,
+	} {
+		if got := storableText(value); got != want {
+			t.Errorf("storableText(%q) = %v, want %v", value, got, want)
+		}
+	}
+}
+
 func TestMapReadErrOtherErrorWrapped(t *testing.T) {
 	other := errors.New("connection refused")
 	got := mapReadErr(other, storage.ErrNotFound)

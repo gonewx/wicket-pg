@@ -21,8 +21,8 @@ import (
 // derived at write time and reclaimed only by an explicit RemoveExpired
 // call. The client id and the session (the sid claim) are mirrored in the
 // client_id / session_id locator columns; batch revocation by subject/client
-// pair still scans the payload column, because the subject has no real
-// column.
+// pair decodes the payloads of that client's rows, because the subject has
+// no real column.
 type ReferenceTokenStore struct {
 	baseStore
 }
@@ -39,7 +39,8 @@ func NewReferenceTokenStore(pool *pgxpool.Pool, logger *slog.Logger) *ReferenceT
 // storage.ErrDuplicateHandle and the stored record is left unchanged. The
 // token's client id and session (Token.SessionId(), the sid claim) are
 // written to the client_id / session_id locator columns (empty as NULL).
-func (s *ReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle string, token *models.Token) error {
+func (s *ReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle string, token *models.Token) (err error) {
+	defer s.logFailure("ReferenceTokenStore.StoreReferenceToken", &err)
 	payload, err := s.codec.encode(token)
 	if err != nil {
 		return fmt.Errorf("store reference token payload: %w", err)
@@ -59,9 +60,13 @@ func (s *ReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle st
 // caller may mutate the returned value without affecting the store. A
 // missing handle fails with storage.ErrNotFound; the record is never
 // (nil, nil).
-func (s *ReferenceTokenStore) GetReferenceToken(ctx context.Context, handle string) (*models.Token, error) {
+func (s *ReferenceTokenStore) GetReferenceToken(ctx context.Context, handle string) (_ *models.Token, err error) {
+	defer s.logFailure("ReferenceTokenStore.GetReferenceToken", &err)
+	if !storableText(handle) {
+		return nil, storage.ErrNotFound
+	}
 	var payload []byte
-	err := s.pool.QueryRow(ctx,
+	err = s.pool.QueryRow(ctx,
 		"SELECT payload FROM reference_tokens WHERE handle = $1", handle).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
@@ -76,8 +81,9 @@ func (s *ReferenceTokenStore) GetReferenceToken(ctx context.Context, handle stri
 
 // RemoveReferenceToken deletes the token under handle. Removing a handle
 // that is not present is a successful no-op.
-func (s *ReferenceTokenStore) RemoveReferenceToken(ctx context.Context, handle string) error {
-	_, err := s.pool.Exec(ctx,
+func (s *ReferenceTokenStore) RemoveReferenceToken(ctx context.Context, handle string) (err error) {
+	defer s.logFailure("ReferenceTokenStore.RemoveReferenceToken", &err)
+	_, err = s.pool.Exec(ctx,
 		"DELETE FROM reference_tokens WHERE handle = $1", handle)
 	if err != nil {
 		return fmt.Errorf("remove reference token: %w", err)
@@ -87,13 +93,20 @@ func (s *ReferenceTokenStore) RemoveReferenceToken(ctx context.Context, handle s
 }
 
 // RemoveReferenceTokens revokes every token whose derived subject and
-// client id match the pair. Because the table carries no subject column,
-// matching scans the payload column and decodes each row in Go;
+// client id match the pair. The client_id locator column (NULL for a token
+// without a client) selects the client's rows, so records of other clients
+// are neither read nor able to fail the revocation. The table carries no
+// subject column, so the subject is matched by decoding those rows in Go;
 // matched handles are then deleted in a single statement. An empty match
 // set deletes nothing and succeeds.
-func (s *ReferenceTokenStore) RemoveReferenceTokens(ctx context.Context, subjectId, clientId string) error {
+func (s *ReferenceTokenStore) RemoveReferenceTokens(ctx context.Context, subjectId, clientId string) (err error) {
+	defer s.logFailure("ReferenceTokenStore.RemoveReferenceTokens", &err)
+	where, args := "client_id IS NULL", []any(nil)
+	if clientId != "" {
+		where, args = "client_id = $1", []any{clientId}
+	}
 	rows, err := s.pool.Query(ctx,
-		"SELECT handle, payload FROM reference_tokens")
+		"SELECT handle, payload FROM reference_tokens WHERE "+where, args...)
 	if err != nil {
 		return fmt.Errorf("query reference tokens for revocation: %w", err)
 	}
@@ -134,7 +147,8 @@ func (s *ReferenceTokenStore) RemoveReferenceTokens(ctx context.Context, subject
 // column and returns how many rows were removed. Zero matches return (0,
 // nil). An empty clientId returns (0, nil) without issuing SQL, so records
 // without a client are never selected.
-func (s *ReferenceTokenStore) RemoveReferenceTokensByClient(ctx context.Context, clientId string) (int, error) {
+func (s *ReferenceTokenStore) RemoveReferenceTokensByClient(ctx context.Context, clientId string) (_ int, err error) {
+	defer s.logFailure("ReferenceTokenStore.RemoveReferenceTokensByClient", &err)
 	if clientId == "" {
 		return 0, nil
 	}
@@ -155,7 +169,8 @@ func (s *ReferenceTokenStore) RemoveReferenceTokensByClient(ctx context.Context,
 // without issuing SQL, so records without a session are never selected. The
 // session_id column holds the token's sid claim, the value Token.SessionId()
 // reports.
-func (s *ReferenceTokenStore) RemoveReferenceTokensBySession(ctx context.Context, sessionId string) (int, error) {
+func (s *ReferenceTokenStore) RemoveReferenceTokensBySession(ctx context.Context, sessionId string) (_ int, err error) {
+	defer s.logFailure("ReferenceTokenStore.RemoveReferenceTokensBySession", &err)
 	if sessionId == "" {
 		return 0, nil
 	}
@@ -173,7 +188,8 @@ func (s *ReferenceTokenStore) RemoveReferenceTokensBySession(ctx context.Context
 // strictly (a record with expires_at == cutoff is kept), and returns how
 // many were removed. It reclaims space only; expiry judgement remains on
 // the core side, so no clock function appears in the SQL.
-func (s *ReferenceTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
+func (s *ReferenceTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (_ int, err error) {
+	defer s.logFailure("ReferenceTokenStore.RemoveExpired", &err)
 	tag, err := s.pool.Exec(ctx,
 		"DELETE FROM reference_tokens WHERE expires_at IS NOT NULL AND expires_at < $1", cutoff)
 	if err != nil {

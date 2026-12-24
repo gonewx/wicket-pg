@@ -34,7 +34,7 @@ func TestEncodePayloadContainerShape(t *testing.T) {
 	}
 
 	var raw map[string]any
-	if err := json.Unmarshal(encoded, &raw); err != nil {
+	if err := json.Unmarshal([]byte(encoded), &raw); err != nil {
 		t.Fatalf("container is not valid JSON: %v", err)
 	}
 
@@ -80,7 +80,7 @@ func TestEncodeDecodeOpaqueBytesRoundTrip(t *testing.T) {
 	}
 
 	var out persistedPayload
-	if err := codec.decode(encoded, &out); err != nil {
+	if err := codec.decode([]byte(encoded), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if !bytes.Equal(out.Data, data) {
@@ -101,7 +101,7 @@ func TestEncodeDecodeTimeRoundTrip(t *testing.T) {
 	}
 
 	var out persistedPayload
-	if err := codec.decode(encoded, &out); err != nil {
+	if err := codec.decode([]byte(encoded), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if !out.IssuedAt.Equal(orig) {
@@ -127,7 +127,7 @@ func TestEncodeDecodeTimeNonUTCLocationRoundTrip(t *testing.T) {
 	}
 
 	var out persistedPayload
-	if err := codec.decode(encoded, &out); err != nil {
+	if err := codec.decode([]byte(encoded), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if !out.IssuedAt.Equal(orig) {
@@ -148,7 +148,7 @@ func TestEncodeDecodeZeroTimeStaysZero(t *testing.T) {
 	}
 
 	var out persistedPayload
-	if err := codec.decode(encoded, &out); err != nil {
+	if err := codec.decode([]byte(encoded), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if !out.IssuedAt.IsZero() {
@@ -170,7 +170,7 @@ func TestEncodeDecodeNestedStructRoundTrip(t *testing.T) {
 	}
 
 	var out persistedPayload
-	if err := codec.decode(encoded, &out); err != nil {
+	if err := codec.decode([]byte(encoded), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if out.Meta.ClientID != in.Meta.ClientID || len(out.Meta.Scopes) != 2 ||

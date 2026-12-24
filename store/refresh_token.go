@@ -41,7 +41,8 @@ func NewRefreshTokenStore(pool *pgxpool.Pool, logger *slog.Logger) *RefreshToken
 // back with the same value; the caller object is untouched on failure. The
 // token's client and session are written to the client_id / session_id
 // locator columns (empty values as NULL).
-func (s *RefreshTokenStore) StoreRefreshToken(ctx context.Context, handle string, token *models.RefreshToken) error {
+func (s *RefreshTokenStore) StoreRefreshToken(ctx context.Context, handle string, token *models.RefreshToken) (err error) {
+	defer s.logFailure("RefreshTokenStore.StoreRefreshToken", &err)
 	enc := *token
 	enc.Version = 1
 	payload, err := s.codec.encode(&enc)
@@ -64,9 +65,13 @@ func (s *RefreshTokenStore) StoreRefreshToken(ctx context.Context, handle string
 // caller may mutate the returned value without affecting the store. A
 // missing handle fails with storage.ErrNotFound; the record is never
 // (nil, nil).
-func (s *RefreshTokenStore) GetRefreshToken(ctx context.Context, handle string) (*models.RefreshToken, error) {
+func (s *RefreshTokenStore) GetRefreshToken(ctx context.Context, handle string) (_ *models.RefreshToken, err error) {
+	defer s.logFailure("RefreshTokenStore.GetRefreshToken", &err)
+	if !storableText(handle) {
+		return nil, storage.ErrNotFound
+	}
 	var payload []byte
-	err := s.pool.QueryRow(ctx,
+	err = s.pool.QueryRow(ctx,
 		"SELECT payload FROM refresh_tokens WHERE handle = $1", handle).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
@@ -87,7 +92,8 @@ func (s *RefreshTokenStore) GetRefreshToken(ctx context.Context, handle string) 
 // handle fails with storage.ErrNotFound, a version mismatch with
 // storage.ErrVersionConflict. Either failure leaves the stored record and
 // the caller object untouched.
-func (s *RefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) error {
+func (s *RefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) (err error) {
+	defer s.logFailure("RefreshTokenStore.UpdateRefreshToken", &err)
 	enc := *token
 	enc.Version = expectedVersion + 1
 	payload, err := s.codec.encode(&enc)
@@ -121,8 +127,9 @@ func (s *RefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle strin
 
 // RemoveRefreshToken deletes the token under handle. Removing a handle
 // that is not present is a successful no-op.
-func (s *RefreshTokenStore) RemoveRefreshToken(ctx context.Context, handle string) error {
-	_, err := s.pool.Exec(ctx,
+func (s *RefreshTokenStore) RemoveRefreshToken(ctx context.Context, handle string) (err error) {
+	defer s.logFailure("RefreshTokenStore.RemoveRefreshToken", &err)
+	_, err = s.pool.Exec(ctx,
 		"DELETE FROM refresh_tokens WHERE handle = $1", handle)
 	if err != nil {
 		return fmt.Errorf("remove refresh token: %w", err)
@@ -136,7 +143,8 @@ func (s *RefreshTokenStore) RemoveRefreshToken(ctx context.Context, handle strin
 // column and returns how many rows were removed. Zero matches return (0,
 // nil). An empty clientId returns (0, nil) without issuing SQL, so records
 // without a client are never selected.
-func (s *RefreshTokenStore) RemoveRefreshTokensByClient(ctx context.Context, clientId string) (int, error) {
+func (s *RefreshTokenStore) RemoveRefreshTokensByClient(ctx context.Context, clientId string) (_ int, err error) {
+	defer s.logFailure("RefreshTokenStore.RemoveRefreshTokensByClient", &err)
 	if clientId == "" {
 		return 0, nil
 	}
@@ -155,7 +163,8 @@ func (s *RefreshTokenStore) RemoveRefreshTokensByClient(ctx context.Context, cli
 // column and returns how many rows were removed. Zero matches return (0,
 // nil). An empty sessionId returns (0, nil) without issuing SQL, so records
 // without a session are never selected.
-func (s *RefreshTokenStore) RemoveRefreshTokensBySession(ctx context.Context, sessionId string) (int, error) {
+func (s *RefreshTokenStore) RemoveRefreshTokensBySession(ctx context.Context, sessionId string) (_ int, err error) {
+	defer s.logFailure("RefreshTokenStore.RemoveRefreshTokensBySession", &err)
 	if sessionId == "" {
 		return 0, nil
 	}
@@ -189,12 +198,13 @@ func (s *RefreshTokenStore) RemoveRefreshTokensBySession(ctx context.Context, se
 // would fail the whole session on one such token. Any decode or database
 // error rolls the transaction back: nothing is removed and the error is
 // returned.
-func (s *RefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Context, sessionId string) (int, error) {
+func (s *RefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Context, sessionId string) (_ int, err error) {
+	defer s.logFailure("RefreshTokenStore.RemoveOnlineRefreshTokensBySession", &err)
 	if sessionId == "" {
 		return 0, nil
 	}
 	n := 0
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			"SELECT handle, payload FROM refresh_tokens WHERE session_id = $1 FOR UPDATE", sessionId)
 		if err != nil {
@@ -248,7 +258,8 @@ const offlineAccessScope = "offline_access"
 // strictly (a record with expires_at == cutoff is kept), and returns how
 // many were removed. It reclaims space only; expiry judgement remains on
 // the core side, so no clock function appears in the SQL.
-func (s *RefreshTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
+func (s *RefreshTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (_ int, err error) {
+	defer s.logFailure("RefreshTokenStore.RemoveExpired", &err)
 	tag, err := s.pool.Exec(ctx,
 		"DELETE FROM refresh_tokens WHERE expires_at IS NOT NULL AND expires_at < $1", cutoff)
 	if err != nil {

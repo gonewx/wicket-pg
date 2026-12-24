@@ -42,7 +42,11 @@ func NewSessionStore(pool *pgxpool.Pool, logger *slog.Logger) *SessionStore {
 // the result is never (nil, nil). The call is a single-point lookup by the
 // primary key, and expired records are returned as-is — expiry judgement
 // belongs to the core side, never to the read path.
-func (s *SessionStore) GetSession(ctx context.Context, sessionID string) (*session.Record, error) {
+func (s *SessionStore) GetSession(ctx context.Context, sessionID string) (_ *session.Record, err error) {
+	defer s.logFailure("SessionStore.GetSession", &err)
+	if !storableText(sessionID) {
+		return nil, session.ErrSessionNotFound
+	}
 	// The session suite is the one suite that requires a canceled read to
 	// surface the exact missing sentinel. pgx fails a query under a
 	// canceled context with a wrapped context.Canceled, which no error
@@ -65,7 +69,8 @@ func (s *SessionStore) GetSession(ctx context.Context, sessionID string) (*sessi
 // SubjectID (an empty subject is stored as NULL and never indexed), and
 // expires from Expires (a zero value is stored as NULL). A nil ClientIDs is
 // normalized to an empty array because the column is NOT NULL.
-func (s *SessionStore) CreateSession(ctx context.Context, rec *session.Record) error {
+func (s *SessionStore) CreateSession(ctx context.Context, rec *session.Record) (err error) {
+	defer s.logFailure("SessionStore.CreateSession", &err)
 	payload, err := s.codec.encode(rec)
 	if err != nil {
 		return fmt.Errorf("create session payload: %w", err)
@@ -92,7 +97,8 @@ func (s *SessionStore) CreateSession(ctx context.Context, rec *session.Record) e
 // subject_id, client_ids, renewed and expires are refreshed together in one
 // statement, so a Coordinator refresh of Renewed is persisted. Updating a
 // session that is not present succeeds as a no-op.
-func (s *SessionStore) UpdateSession(ctx context.Context, rec *session.Record) error {
+func (s *SessionStore) UpdateSession(ctx context.Context, rec *session.Record) (err error) {
+	defer s.logFailure("SessionStore.UpdateSession", &err)
 	payload, err := s.codec.encode(rec)
 	if err != nil {
 		return fmt.Errorf("update session payload: %w", err)
@@ -117,8 +123,9 @@ func (s *SessionStore) UpdateSession(ctx context.Context, rec *session.Record) e
 
 // DeleteSession removes the session for the id. Deleting a session that is
 // not present is a successful no-op.
-func (s *SessionStore) DeleteSession(ctx context.Context, sessionID string) error {
-	_, err := s.pool.Exec(ctx,
+func (s *SessionStore) DeleteSession(ctx context.Context, sessionID string) (err error) {
+	defer s.logFailure("SessionStore.DeleteSession", &err)
+	_, err = s.pool.Exec(ctx,
 		"DELETE FROM sessions WHERE session_id = $1", sessionID)
 	if err != nil {
 		return fmt.Errorf("delete session: %w", err)
@@ -131,7 +138,8 @@ func (s *SessionStore) DeleteSession(ctx context.Context, sessionID string) erro
 // the subject, in an empty but non-nil slice when none match. ClientIDs,
 // Renewed and Expires come from their columns for every row, as in
 // GetSession.
-func (s *SessionStore) GetSessionsBySubjectID(ctx context.Context, subjectID string) ([]*session.Record, error) {
+func (s *SessionStore) GetSessionsBySubjectID(ctx context.Context, subjectID string) (_ []*session.Record, err error) {
+	defer s.logFailure("SessionStore.GetSessionsBySubjectID", &err)
 	rows, err := s.pool.Query(ctx,
 		"SELECT "+sessionColumns+" FROM sessions WHERE subject_id = $1", subjectID)
 	if err != nil {
@@ -157,7 +165,8 @@ func (s *SessionStore) GetSessionsBySubjectID(ctx context.Context, subjectID str
 // DeleteSessionsBySubjectID removes every session of the subject and
 // returns how many were removed. Rows with a NULL subject_id (empty
 // subject, never indexed) cannot be hit by the equality match.
-func (s *SessionStore) DeleteSessionsBySubjectID(ctx context.Context, subjectID string) (int, error) {
+func (s *SessionStore) DeleteSessionsBySubjectID(ctx context.Context, subjectID string) (_ int, err error) {
+	defer s.logFailure("SessionStore.DeleteSessionsBySubjectID", &err)
 	tag, err := s.pool.Exec(ctx,
 		"DELETE FROM sessions WHERE subject_id = $1", subjectID)
 	if err != nil {
@@ -170,8 +179,9 @@ func (s *SessionStore) DeleteSessionsBySubjectID(ctx context.Context, subjectID 
 // AddClientID atomically appends a client id to the session's client_ids
 // column, deduplicating in a single statement so concurrent appends cannot
 // lose or duplicate entries. A session that is not present is a no-op.
-func (s *SessionStore) AddClientID(ctx context.Context, sessionID, clientID string) error {
-	_, err := s.pool.Exec(ctx,
+func (s *SessionStore) AddClientID(ctx context.Context, sessionID, clientID string) (err error) {
+	defer s.logFailure("SessionStore.AddClientID", &err)
+	_, err = s.pool.Exec(ctx,
 		"UPDATE sessions SET client_ids = array_append(client_ids, $2) WHERE session_id = $1 AND NOT ($2 = ANY(client_ids))",
 		sessionID, clientID)
 	if err != nil {
@@ -188,7 +198,8 @@ func (s *SessionStore) AddClientID(ctx context.Context, sessionID, clientID stri
 // after the caller read the record survives. Expiry is not judged: an
 // expired session is renewed too. A missing session returns
 // (nil, session.ErrSessionNotFound) and no row is created.
-func (s *SessionStore) RenewSession(ctx context.Context, sessionID string, renewed, expires time.Time) (*session.Record, error) {
+func (s *SessionStore) RenewSession(ctx context.Context, sessionID string, renewed, expires time.Time) (_ *session.Record, err error) {
+	defer s.logFailure("SessionStore.RenewSession", &err)
 	rec, err := s.scanRecord(s.pool.QueryRow(ctx,
 		"UPDATE sessions SET renewed = $2, expires = $3 WHERE session_id = $1 RETURNING "+sessionColumns,
 		sessionID, expiresAtPtr(renewed), expiresAtPtr(expires)))
@@ -209,7 +220,8 @@ func (s *SessionStore) RenewSession(ctx context.Context, sessionID string, renew
 // missing session (zero matched rows; PostgreSQL counts matched rows, so a
 // repeated identical value still counts) returns session.ErrSessionNotFound
 // and no row is created.
-func (s *SessionStore) TouchSession(ctx context.Context, sessionID string, renewed time.Time) error {
+func (s *SessionStore) TouchSession(ctx context.Context, sessionID string, renewed time.Time) (err error) {
+	defer s.logFailure("SessionStore.TouchSession", &err)
 	tag, err := s.pool.Exec(ctx,
 		"UPDATE sessions SET renewed = $2 WHERE session_id = $1",
 		sessionID, expiresAtPtr(renewed))
@@ -228,7 +240,8 @@ func (s *SessionStore) TouchSession(ctx context.Context, sessionID string, renew
 // were removed. Rows with a NULL expires (zero-value Expires, never
 // expires) are never touched. It reclaims space only; expiry judgement
 // remains on the core side, so no clock function appears in the SQL.
-func (s *SessionStore) DeleteExpired(ctx context.Context, cutoff time.Time) (int, error) {
+func (s *SessionStore) DeleteExpired(ctx context.Context, cutoff time.Time) (_ int, err error) {
+	defer s.logFailure("SessionStore.DeleteExpired", &err)
 	tag, err := s.pool.Exec(ctx,
 		"DELETE FROM sessions WHERE expires IS NOT NULL AND expires < $1", cutoff)
 	if err != nil {

@@ -43,7 +43,8 @@ func NewDeviceFlowStore(pool *pgxpool.Pool, logger *slog.Logger) *DeviceFlowStor
 // caller's data.Version on success. expires_at is derived from the model's CreationTime and
 // Lifetime, never from a clock inside the adapter; the record's session is
 // written to the session_id locator column (empty as NULL).
-func (s *DeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, deviceCode string, userCode string, data *models.DeviceCode) error {
+func (s *DeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, deviceCode string, userCode string, data *models.DeviceCode) (err error) {
+	defer s.logFailure("DeviceFlowStore.StoreDeviceAuthorization", &err)
 	enc := *data
 	enc.Version = 1
 	payload, err := s.codec.encode(&enc)
@@ -67,7 +68,11 @@ func (s *DeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, deviceCo
 // FindByDeviceCode returns an independent copy of the record for the device
 // code. A missing code fails with storage.ErrNotFound and a nil record; the
 // result is never (nil, nil).
-func (s *DeviceFlowStore) FindByDeviceCode(ctx context.Context, deviceCode string) (*models.DeviceCode, error) {
+func (s *DeviceFlowStore) FindByDeviceCode(ctx context.Context, deviceCode string) (_ *models.DeviceCode, err error) {
+	defer s.logFailure("DeviceFlowStore.FindByDeviceCode", &err)
+	if !storableText(deviceCode) {
+		return nil, storage.ErrNotFound
+	}
 	data, err := s.scanRecord(s.pool.QueryRow(ctx,
 		"SELECT version, payload FROM device_codes WHERE handle = $1", deviceCode))
 	if err != nil {
@@ -80,7 +85,11 @@ func (s *DeviceFlowStore) FindByDeviceCode(ctx context.Context, deviceCode strin
 // FindByUserCode returns an independent copy of the record for the user
 // code. A missing code fails with storage.ErrNotFound and a nil record; the
 // result is never (nil, nil).
-func (s *DeviceFlowStore) FindByUserCode(ctx context.Context, userCode string) (*models.DeviceCode, error) {
+func (s *DeviceFlowStore) FindByUserCode(ctx context.Context, userCode string) (_ *models.DeviceCode, err error) {
+	defer s.logFailure("DeviceFlowStore.FindByUserCode", &err)
+	if !storableText(userCode) {
+		return nil, storage.ErrNotFound
+	}
 	data, err := s.scanRecord(s.pool.QueryRow(ctx,
 		"SELECT version, payload FROM device_codes WHERE user_code = $1", userCode))
 	if err != nil {
@@ -99,7 +108,8 @@ func (s *DeviceFlowStore) FindByUserCode(ctx context.Context, userCode string) (
 // told apart by a follow-up existence check: a missing user code fails with
 // storage.ErrNotFound and creates nothing, a version mismatch fails with
 // storage.ErrVersionConflict and leaves the record unchanged.
-func (s *DeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode, expectedVersion int) error {
+func (s *DeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode, expectedVersion int) (err error) {
+	defer s.logFailure("DeviceFlowStore.UpdateByUserCode", &err)
 	enc := *data
 	enc.Version = expectedVersion + 1
 	payload, err := s.codec.encode(&enc)
@@ -136,7 +146,11 @@ func (s *DeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string,
 // one DELETE ... RETURNING. Of concurrent takes of the same device code
 // exactly one gets the record; the others, and any take of a missing code,
 // fail with (nil, storage.ErrNotFound). Expiry is not judged.
-func (s *DeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode string) (*models.DeviceCode, error) {
+func (s *DeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode string) (_ *models.DeviceCode, err error) {
+	defer s.logFailure("DeviceFlowStore.TakeByDeviceCode", &err)
+	if !storableText(deviceCode) {
+		return nil, storage.ErrNotFound
+	}
 	data, err := s.scanRecord(s.pool.QueryRow(ctx,
 		"DELETE FROM device_codes WHERE handle = $1 RETURNING version, payload", deviceCode))
 	if err != nil {
@@ -149,8 +163,9 @@ func (s *DeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode strin
 // RemoveByDeviceCode deletes the row carrying both codes; afterwards both
 // the device code and the user code are gone. Removing a device code that
 // is not present is a successful no-op.
-func (s *DeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCode string) error {
-	_, err := s.pool.Exec(ctx,
+func (s *DeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCode string) (err error) {
+	defer s.logFailure("DeviceFlowStore.RemoveByDeviceCode", &err)
+	_, err = s.pool.Exec(ctx,
 		"DELETE FROM device_codes WHERE handle = $1", deviceCode)
 	if err != nil {
 		return fmt.Errorf("remove device authorization: %w", err)
@@ -166,7 +181,8 @@ func (s *DeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCode str
 // session are never selected. One row carries both the device code and its
 // user code, so each removed authorization record counts once and misses
 // afterwards through both FindByDeviceCode and FindByUserCode.
-func (s *DeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, sessionId string) (int, error) {
+func (s *DeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, sessionId string) (_ int, err error) {
+	defer s.logFailure("DeviceFlowStore.RemoveDeviceCodesBySession", &err)
 	if sessionId == "" {
 		return 0, nil
 	}
@@ -184,7 +200,8 @@ func (s *DeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, sessio
 // strictly (a record with expires_at == cutoff is kept), and returns how
 // many were removed. It reclaims space only; expiry judgement remains on
 // the core side, so no clock function appears in the SQL.
-func (s *DeviceFlowStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
+func (s *DeviceFlowStore) RemoveExpired(ctx context.Context, cutoff time.Time) (_ int, err error) {
+	defer s.logFailure("DeviceFlowStore.RemoveExpired", &err)
 	tag, err := s.pool.Exec(ctx,
 		"DELETE FROM device_codes WHERE expires_at IS NOT NULL AND expires_at < $1", cutoff)
 	if err != nil {

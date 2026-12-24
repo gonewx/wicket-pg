@@ -45,7 +45,8 @@ func NewBackchannelAuthenticationRequestStore(pool *pgxpool.Pool, logger *slog.L
 // the model's
 // ExpirationTime: a zero value is stored as NULL (never expires), a
 // non-zero value is stored as-is; no clock inside the adapter is involved.
-func (s *BackchannelAuthenticationRequestStore) StoreBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest) error {
+func (s *BackchannelAuthenticationRequestStore) StoreBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest) (err error) {
+	defer s.logFailure("BackchannelAuthenticationRequestStore.StoreBackchannelAuthenticationRequest", &err)
 	enc := *data
 	enc.Version = 1
 	payload, err := s.codec.encode(&enc)
@@ -66,10 +67,14 @@ func (s *BackchannelAuthenticationRequestStore) StoreBackchannelAuthenticationRe
 // FindBackchannelAuthenticationRequest returns an independent copy of the
 // record for the request id. A missing request id fails with
 // storage.ErrNotFound and a nil record; the result is never (nil, nil).
-func (s *BackchannelAuthenticationRequestStore) FindBackchannelAuthenticationRequest(ctx context.Context, requestID string) (*models.BackchannelAuthenticationRequest, error) {
+func (s *BackchannelAuthenticationRequestStore) FindBackchannelAuthenticationRequest(ctx context.Context, requestID string) (_ *models.BackchannelAuthenticationRequest, err error) {
+	defer s.logFailure("BackchannelAuthenticationRequestStore.FindBackchannelAuthenticationRequest", &err)
+	if !storableText(requestID) {
+		return nil, storage.ErrNotFound
+	}
 	var version int
 	var payload []byte
-	err := s.pool.QueryRow(ctx,
+	err = s.pool.QueryRow(ctx,
 		"SELECT version, payload FROM backchannel_auth_requests WHERE handle = $1", requestID).Scan(&version, &payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
@@ -93,7 +98,8 @@ func (s *BackchannelAuthenticationRequestStore) FindBackchannelAuthenticationReq
 // told apart by a follow-up existence check: a missing request id fails
 // with storage.ErrNotFound and creates nothing, a version mismatch fails
 // with storage.ErrVersionConflict and leaves the record unchanged.
-func (s *BackchannelAuthenticationRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest, expectedVersion int) error {
+func (s *BackchannelAuthenticationRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest, expectedVersion int) (err error) {
+	defer s.logFailure("BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest", &err)
 	enc := *data
 	enc.Version = expectedVersion + 1
 	payload, err := s.codec.encode(&enc)
@@ -126,8 +132,9 @@ func (s *BackchannelAuthenticationRequestStore) UpdateBackchannelAuthenticationR
 
 // RemoveBackchannelAuthenticationRequest deletes the record for the request
 // id. Removing a request id that is not present is a successful no-op.
-func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequest(ctx context.Context, requestID string) error {
-	_, err := s.pool.Exec(ctx,
+func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequest(ctx context.Context, requestID string) (err error) {
+	defer s.logFailure("BackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequest", &err)
+	_, err = s.pool.Exec(ctx,
 		"DELETE FROM backchannel_auth_requests WHERE handle = $1", requestID)
 	if err != nil {
 		return fmt.Errorf("remove backchannel authentication request: %w", err)
@@ -142,7 +149,8 @@ func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationR
 // never expires) are never touched. It reclaims space only; expiry
 // judgement remains on the core side, so no clock function appears in the
 // SQL.
-func (s *BackchannelAuthenticationRequestStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
+func (s *BackchannelAuthenticationRequestStore) RemoveExpired(ctx context.Context, cutoff time.Time) (_ int, err error) {
+	defer s.logFailure("BackchannelAuthenticationRequestStore.RemoveExpired", &err)
 	tag, err := s.pool.Exec(ctx,
 		"DELETE FROM backchannel_auth_requests WHERE expires_at IS NOT NULL AND expires_at < $1", cutoff)
 	if err != nil {

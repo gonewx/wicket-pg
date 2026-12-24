@@ -27,7 +27,7 @@ wicket-pg 是 [wicket](https://github.com/gonewx/wicket)（OAuth 授权服务器
 |---|---|---|---|
 | 语言 | Go | `1.27`（CI pin `1.27.0`） | directive 是对下游的语言版本承诺（不带补丁号），CI pin 是本仓构建环境（取精确补丁版）；rc 已于 Go 1.27.0 发布后去除，v0.1.3 起 tag 不携带 rc directive |
 | 核心依赖 | wicket | v0.15.0 | 端口接口、哨兵错误、契约套件入口（`SuiteVersion` 6.0.0），只读依赖 |
-| 数据库驱动 | pgx/v5 | v5.10.0 | 原生 `pgxpool.Pool` 接口，不经 `database/sql` |
+| 数据库驱动 | pgx/v5 | v5.13.0 | 原生 `pgxpool.Pool` 接口，不经 `database/sql` |
 | 测试依赖 | yaml.v3 | v3.0.1 | 仅 `tests/e2e/ci_job_e2e_test.go`（CI 配置静态断言） |
 | 数据库 | PostgreSQL | 15+ | CI 用 `postgres:15` service 容器 |
 

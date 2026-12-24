@@ -6,6 +6,8 @@ package store
 import (
 	"errors"
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -20,6 +22,14 @@ func mapDuplicateErr(err error, dupSentinel error) error {
 		return dupSentinel
 	}
 	return fmt.Errorf("%w", err)
+}
+
+// storableText reports whether a PostgreSQL text value can hold s. Lookup
+// keys arrive unchecked from requests; one with a NUL or invalid UTF-8
+// cannot match any record, so reads answer it as a miss instead of sending
+// it to the server, which would reject it with an infrastructure error.
+func storableText(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 // mapReadErr maps a no-rows result to missingSentinel and wraps every other

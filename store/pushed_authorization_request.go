@@ -45,7 +45,8 @@ func NewPushedAuthorizationRequestStore(pool *pgxpool.Pool, logger *slog.Logger)
 // opaque Payload bytes travel base64-encoded inside the payload container,
 // so NUL bytes and invalid UTF-8 are stored losslessly. An empty ClientId is
 // written to the client_id column as NULL.
-func (s *PushedAuthorizationRequestStore) StorePushedAuthorizationRequest(ctx context.Context, key string, request *models.PushedAuthorizationRequest) error {
+func (s *PushedAuthorizationRequestStore) StorePushedAuthorizationRequest(ctx context.Context, key string, request *models.PushedAuthorizationRequest) (err error) {
+	defer s.logFailure("PushedAuthorizationRequestStore.StorePushedAuthorizationRequest", &err)
 	if request == nil {
 		return errors.New("store pushed authorization request: nil request")
 	}
@@ -67,9 +68,13 @@ func (s *PushedAuthorizationRequestStore) StorePushedAuthorizationRequest(ctx co
 // stored under key without consuming it. A missing key fails with
 // storage.ErrNotFound; the record is never (nil, nil). Expiry is not
 // judged.
-func (s *PushedAuthorizationRequestStore) GetPushedAuthorizationRequest(ctx context.Context, key string) (*models.PushedAuthorizationRequest, error) {
+func (s *PushedAuthorizationRequestStore) GetPushedAuthorizationRequest(ctx context.Context, key string) (_ *models.PushedAuthorizationRequest, err error) {
+	defer s.logFailure("PushedAuthorizationRequestStore.GetPushedAuthorizationRequest", &err)
+	if !storableText(key) {
+		return nil, storage.ErrNotFound
+	}
 	var payload []byte
-	err := s.pool.QueryRow(ctx,
+	err = s.pool.QueryRow(ctx,
 		"SELECT payload FROM pushed_authorization_requests WHERE key = $1", key).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
@@ -95,9 +100,13 @@ func (s *PushedAuthorizationRequestStore) GetPushedAuthorizationRequest(ctx cont
 // the returned row is read: any error other than storage.ErrNotFound may
 // mean the request was already consumed, and a retry then misses with
 // storage.ErrNotFound.
-func (s *PushedAuthorizationRequestStore) TakePushedAuthorizationRequest(ctx context.Context, key string) (*models.PushedAuthorizationRequest, error) {
+func (s *PushedAuthorizationRequestStore) TakePushedAuthorizationRequest(ctx context.Context, key string) (_ *models.PushedAuthorizationRequest, err error) {
+	defer s.logFailure("PushedAuthorizationRequestStore.TakePushedAuthorizationRequest", &err)
+	if !storableText(key) {
+		return nil, storage.ErrNotFound
+	}
 	var payload []byte
-	err := s.pool.QueryRow(ctx,
+	err = s.pool.QueryRow(ctx,
 		"DELETE FROM pushed_authorization_requests WHERE key = $1 RETURNING payload", key).Scan(&payload)
 	if err != nil {
 		return nil, fmt.Errorf("take pushed authorization request: %w", mapReadErr(err, storage.ErrNotFound))
@@ -117,7 +126,8 @@ func (s *PushedAuthorizationRequestStore) TakePushedAuthorizationRequest(ctx con
 // RetentionExpiration is stored as-is and reclaimed by any later cutoff.
 // Expiry judgement remains on the core side, so no clock function appears
 // in the SQL.
-func (s *PushedAuthorizationRequestStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error) {
+func (s *PushedAuthorizationRequestStore) RemoveExpired(ctx context.Context, cutoff time.Time) (_ int, err error) {
+	defer s.logFailure("PushedAuthorizationRequestStore.RemoveExpired", &err)
 	tag, err := s.pool.Exec(ctx,
 		"DELETE FROM pushed_authorization_requests WHERE retention_expiration < $1", cutoff)
 	if err != nil {

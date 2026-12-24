@@ -22,7 +22,7 @@ GOWORK=off go get github.com/gonewx/wicket-pg@v0.5.0
 
 ### Apply migrations
 
-Create a `pgxpool.Pool` and call `migrations.Up` in your host startup sequence. Migrations are idempotent and never run automatically:
+Create a `pgxpool.Pool` and call `migrations.Up` in your host startup sequence. Migrations are idempotent and never run automatically. Several instances may call `migrations.Up` at the same time: an advisory lock scoped to the schema serializes them. A build that is older than the schema gets `migrations.ErrUnknownVersion` instead of starting on it:
 
 ```go
 import (
@@ -71,6 +71,19 @@ _ = store.NewClientRegistrationStore(pool, logger)
 _ = store.NewSessionStore(pool, logger)
 _ = store.NewKeyRecordStore(pool, logger)
 ```
+
+Store failures are logged at Error level on that logger with the store method and the SQLSTATE or Go error type, without handles or stored content. wicket itself reports only the Go type of a store error, so alert on these records.
+
+### Protect signing keys before using the key record store
+
+`KeyRecordStore` stores each key record as wicket hands it over. By default wicket's data protection only encodes private keys, so anyone who can read one `key_records` row or a backup can recover the signing key. Before the first key record is written, and before `Freeze()`, turn on encryption:
+
+```go
+cfg.EnableDataProtection()
+cfg.SetDataProtectionKey(key) // at least 32 random bytes, from your secret manager
+```
+
+Use the same key on every instance and keep it outside the database. Without `SetDataProtectionKey`, wicket generates a random key at startup, and records protected with it cannot be read after a restart or by another instance.
 
 ### Seed existing clients before enabling dynamic client registration
 
