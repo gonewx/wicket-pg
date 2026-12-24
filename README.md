@@ -4,7 +4,7 @@ PostgreSQL storage adapter for [wicket](https://github.com/gonewx/wicket).
 
 ## Status
 
-The adapter implementation is complete: all eleven store types, the migrations entry point (seven migrations, `000001` through `000007`), and the wicket 6.0.0 conformance contract suites are in place and passing; every store's `ConformsTo()` returns `6.0.0`. v0.5.0 is released (2026-11-27) and targets wicket v0.15.0: for new installs, use v0.5.0. It adds migration `000007` (version columns for the device flow and CIBA request tables, and a `renewed` column for sessions), the version-guarded `DeviceFlowStore.UpdateByUserCode` and `BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest`, `DeviceFlowStore.TakeByDeviceCode`, and the atomic `SessionStore.RenewSession` / `SessionStore.TouchSession` that wicket v0.13.0 through v0.15.0 add to the ports. Hosts that stay on wicket v0.10.0 through v0.12.0 use v0.4.0 (released 2026-11-22, suite 4.0.0), which implements `RefreshTokenStore.RemoveOnlineRefreshTokensBySession` and adds no migration. Hosts that stay on wicket v0.8.0 use v0.3.0 (released 2026-11-22), which added the pushed authorization request store (`PushedAuthorizationRequestStore`, for wicket's optional PAR feature) with its migration `000005`, and the client registration store (`ClientRegistrationStore`, for wicket's dynamic client registration and the features that depend on it) with its migration `000006`. v0.2.1 corrects the v0.2.0 upgrade notes (refresh tokens issued by wicket v0.1.x must be backfilled before `RemoveExpired`) and changes no code or schema; v0.2.0 is the first release for wicket v0.8.0. See [CHANGELOG.md](CHANGELOG.md) for the upgrade notes. v0.1.0 through v0.1.3 are the existing wicket v0.1.x releases (v0.1.0 is unusable through the default Go module proxy due to a distribution split).
+The adapter implementation is complete: all eleven store types, the migrations entry point (seven migrations, `000001` through `000007`), and the wicket 6.0.0 conformance contract suites are in place and passing; every store's `ConformsTo()` returns `6.0.0`. v0.5.0 is released (2026-11-27) and targets wicket v0.15.0: for new installs, use v0.5.0. It adds migration `000007` (version columns for the device flow and CIBA request tables, and a `renewed` column for sessions), the version-guarded `DeviceFlowStore.UpdateByUserCode` and `BackchannelAuthenticationRequestStore.UpdateBackchannelAuthenticationRequest`, `DeviceFlowStore.TakeByDeviceCode`, and the atomic `SessionStore.RenewSession` / `SessionStore.TouchSession` that wicket v0.13.0 through v0.15.0 add to the ports. Hosts that stay on wicket v0.10.0 through v0.12.0 use v0.4.0 (released 2026-11-22, suite 4.0.0), which implements `RefreshTokenStore.RemoveOnlineRefreshTokensBySession` and adds no migration. Hosts that stay on wicket v0.8.0 use v0.3.0 (released 2026-11-22), which added the pushed authorization request store (`PushedAuthorizationRequestStore`, for wicket's optional PAR feature) with its migration `000005`, and the client registration store (`ClientRegistrationStore`, for wicket's dynamic client registration and the features that depend on it) with its migration `000006`. v0.2.1 corrects the v0.2.0 upgrade notes (refresh tokens issued by wicket v0.1.x must be backfilled before `RemoveExpired`) and changes no code or schema; v0.2.0 is the first release for wicket v0.8.0. See [CHANGELOG.md](CHANGELOG.md) for the upgrade notes. The main branch carries changes that are not released yet, including migration `000008`; this document describes them, and they are listed under `[Unreleased]` in the CHANGELOG. v0.1.0 through v0.1.3 are the existing wicket v0.1.x releases (v0.1.0 is unusable through the default Go module proxy due to a distribution split).
 
 ## Prerequisites
 
@@ -53,24 +53,41 @@ import (
 	"log/slog"
 
 	"github.com/gonewx/wicket-pg/store"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/gonewx/wicket/di"
 )
 
-var pool *pgxpool.Pool   // host-owned
-var logger *slog.Logger  // may be nil; falls back to slog.Default()
+root, err := di.NewRoot()
+if err != nil {
+	// handle error
+}
+cfg := root.ServerConfig()
+var logger *slog.Logger // may be nil; falls back to slog.Default()
 
-_ = store.NewAuthorizationCodeStore(pool, logger)
-_ = store.NewRefreshTokenStore(pool, logger)
-_ = store.NewReferenceTokenStore(pool, logger)
-_ = store.NewUserConsentStore(pool, logger)
-_ = store.NewPersistedGrantStore(pool, logger)
-_ = store.NewDeviceFlowStore(pool, logger)
-_ = store.NewBackchannelAuthenticationRequestStore(pool, logger)
-_ = store.NewPushedAuthorizationRequestStore(pool, logger)
-_ = store.NewClientRegistrationStore(pool, logger)
-_ = store.NewSessionStore(pool, logger)
-_ = store.NewKeyRecordStore(pool, logger)
+// The nine stores every host needs.
+cfg.SetAuthorizationCodeStore(store.NewAuthorizationCodeStore(pool, logger))
+cfg.SetRefreshTokenStore(store.NewRefreshTokenStore(pool, logger))
+cfg.SetReferenceTokenStore(store.NewReferenceTokenStore(pool, logger))
+cfg.SetUserConsentStore(store.NewUserConsentStore(pool, logger))
+cfg.SetPersistedGrantStore(store.NewPersistedGrantStore(pool, logger))
+cfg.SetDeviceFlowStore(store.NewDeviceFlowStore(pool, logger))
+cfg.SetBackchannelAuthenticationRequestStore(store.NewBackchannelAuthenticationRequestStore(pool, logger))
+cfg.SetSessionStore(store.NewSessionStore(pool, logger))
+cfg.SetRecordStore(store.NewKeyRecordStore(pool, logger))
+
+// Only with PAR, and only with dynamic client registration.
+cfg.SetPushedAuthorizationRequestStore(store.NewPushedAuthorizationRequestStore(pool, logger))
+cfg.SetClientRegistrationStore(store.NewClientRegistrationStore(pool, logger))
 ```
+
+wicket also requires a distributed cache (`cfg.SetDistributedCache`), which this module does not provide. Set clients, scopes and signing credentials as wicket documents, then call `cfg.Freeze()`: it panics when a required store is missing. `tests/e2e/wicket_host_e2e_test.go` assembles a complete host this way.
+
+### Reclaim expired records
+
+Nothing is deleted in the background. Run a periodic job that calls `RemoveExpired(ctx, time.Now())` on the authorization code, refresh token, reference token, user consent, persisted grant, device flow, CIBA request and pushed authorization request stores, and `DeleteExpired(ctx, time.Now())` on the session store. Hosts coming from wicket v0.1.x must backfill refresh tokens first (see Upgrading from v0.1.x).
+
+### What the database holds
+
+Authorization codes, refresh tokens, reference tokens, device codes and CIBA request ids are stored as SHA-256 digests (from migration `000008`), so a database reader cannot redeem them. The records themselves (claims, scopes, client and subject ids, and a CIBA request's client notification token) are readable, user codes and persisted grant keys are stored as they are, and signing keys need the protection described next. Restrict access to the database and its backups accordingly.
 
 Store failures are logged at Error level on that logger with the store method and the SQLSTATE or Go error type, without handles or stored content. wicket itself reports only the Go type of a store error, so alert on these records.
 
@@ -96,6 +113,14 @@ Once `SetClientRegistrationStore` is used, the client registration store is the 
 - Stop on any error other than `storage.ErrDuplicateHandle`, and do not switch until every client has been seeded or already exists.
 - Switching back to `SetClients` or `SetClientStore` later does not carry over clients registered or changed through dynamic client registration.
 - A removed client id leaves a tombstone and cannot be seeded again.
+
+## Upgrading from v0.5.0 (unreleased changes)
+
+1. Stop every v0.5.0 writer before calling `migrations.Up`. Migration `000008` replaces the stored handles of authorization codes, refresh tokens, reference tokens, device codes and CIBA requests with their digests. A v0.5.0 instance looks handles up in plain form: it finds none of the converted rows, and the rows it writes are not found by the new version. Tokens already issued stay valid.
+2. The migration rewrites those five tables in one transaction. On large tables use a maintenance window, and reclaim expired records first.
+3. It cannot be undone: a digest does not turn back into a handle. After a rollback to v0.5.0 the holders of existing tokens must authorize again, so take a backup before applying it.
+4. Code of your own that reads the `handle` column of these tables sees `sha256:` followed by the hex digest.
+5. `PersistedGrantStore.GetAll` and `RemoveAll` refuse a filter without conditions.
 
 ## Upgrading from v0.4.x
 
@@ -128,6 +153,8 @@ Upgrade the module to v0.5.0 with `go get` (it requires wicket v0.15.0; see Upgr
 ## Upgrading from v0.1.x
 
 Moving the host from wicket v0.1.x to v0.15.0 brings its own changes; read wicket's [CHANGELOG](https://github.com/gonewx/wicket/blob/v0.15.0/CHANGELOG.md) before upgrading. v0.2.x adds migration `000004`, which gives the authorization code, refresh token and reference token tables visible `client_id` / `session_id` columns and the device code table a visible `session_id` column, indexes them (plus `user_consents.client_id`), and backfills existing rows from their payload. The removal-by-client and removal-by-session methods rely on these columns.
+
+Upgrade to v0.5.0 first and finish the steps below before moving to a later version: step 5 reads refresh token handles from the database, which is no longer possible once migration `000008` has replaced them.
 
 1. Stop every writer still running a v0.1.x build. A v0.1.x build writing after `000004` leaves the new columns `NULL` on insert and stale on update; the backfill runs only once, inside the migration, so those rows would be silently missed by later removals by client or session.
 2. Run the NUL pre-check from `docs/deployment-guide.md` section 6.2 on the authorization code, refresh token, reference token and device code tables, and clear any hits: a payload holding `\u0000` makes `000004` fail and roll back.

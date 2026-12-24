@@ -80,14 +80,14 @@ func TestE2EMigrationLifecycle(t *testing.T) {
 		t.Fatalf("first Up: %v", err)
 	}
 	assertObjectsPresent(t, pool)
-	assertAppliedVersions(t, pool, []string{"000001", "000002", "000003", "000004", "000005", "000006", "000007"})
+	assertAppliedVersions(t, pool, []string{"000001", "000002", "000003", "000004", "000005", "000006", "000007", "000008"})
 
 	// AC-1: second Up must not error and must not duplicate objects.
 	if err := migrations.Up(t.Context(), pool); err != nil {
 		t.Fatalf("second Up: %v", err)
 	}
 	assertObjectsPresent(t, pool)
-	assertAppliedVersions(t, pool, []string{"000001", "000002", "000003", "000004", "000005", "000006", "000007"})
+	assertAppliedVersions(t, pool, []string{"000001", "000002", "000003", "000004", "000005", "000006", "000007", "000008"})
 
 	// AC-3: Down rolls everything back and clears the bookkeeping.
 	if err := migrations.Down(t.Context(), pool); err != nil {
@@ -100,7 +100,7 @@ func TestE2EMigrationLifecycle(t *testing.T) {
 		t.Fatalf("Up after Down: %v", err)
 	}
 	assertObjectsPresent(t, pool)
-	assertAppliedVersions(t, pool, []string{"000001", "000002", "000003", "000004", "000005", "000006", "000007"})
+	assertAppliedVersions(t, pool, []string{"000001", "000002", "000003", "000004", "000005", "000006", "000007", "000008"})
 }
 
 // TestE2EMigrationsHonorSearchPath pins the connection search_path to a
@@ -115,7 +115,7 @@ func TestE2EMigrationsHonorSearchPath(t *testing.T) {
 		t.Fatalf("create isolation schema: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
+		_, _ = pool.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
 	})
 
 	// Reconnect with the search_path pinned to the isolation schema.
@@ -150,7 +150,7 @@ func TestE2EMigrationsHonorSearchPath(t *testing.T) {
 			t.Errorf("index %s leaked into public schema", index)
 		}
 	}
-	assertAppliedVersions(t, isolated, []string{"000001", "000002", "000003", "000004", "000005", "000006", "000007"})
+	assertAppliedVersions(t, isolated, []string{"000001", "000002", "000003", "000004", "000005", "000006", "000007", "000008"})
 
 	// Down removes the objects from the isolated schema only.
 	if err := migrations.Down(t.Context(), isolated); err != nil {
@@ -398,7 +398,7 @@ func newScratchPool(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("create scratch database: %v", err)
 	}
 	t.Cleanup(func() {
-		admin.Exec(context.Background(), "DROP DATABASE "+dbName)
+		_, _ = admin.Exec(context.Background(), "DROP DATABASE "+dbName)
 	})
 
 	u, err := url.Parse(adminURL)

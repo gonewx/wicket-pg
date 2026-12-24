@@ -19,6 +19,7 @@ package e2e_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,15 +29,22 @@ import (
 // workflow models the subset of a GitHub Actions workflow this suite
 // inspects. Unknown keys are ignored by the decoder.
 type workflow struct {
+	On   map[string]any `yaml:"on"`
 	Jobs map[string]job `yaml:"jobs"`
 }
 
 type job struct {
 	Needs           string             `yaml:"needs"`
+	Uses            string             `yaml:"uses"`
+	Strategy        strategy           `yaml:"strategy"`
 	Services        map[string]service `yaml:"services"`
 	Env             map[string]string  `yaml:"env"`
 	Steps           []step             `yaml:"steps"`
 	ContinueOnError bool               `yaml:"continue-on-error"`
+}
+
+type strategy struct {
+	Matrix map[string][]string `yaml:"matrix"`
 }
 
 type service struct {
@@ -74,7 +82,8 @@ const (
 )
 
 // TestE2EConformanceJobUsesPostgresServiceContainer verifies AC-1: the
-// conformance job provisions its database through a postgres:15 service
+// conformance job provisions its database, one per supported PostgreSQL
+// major, through a service
 // container with a pg_isready health check and the port published to the
 // runner host, never through testcontainers, and injects the connection
 // string via WICKET_PG_TEST_DATABASE_URL.
@@ -86,8 +95,12 @@ func TestE2EConformanceJobUsesPostgresServiceContainer(t *testing.T) {
 	if !ok {
 		t.Fatal("conformance job has no postgres service container")
 	}
-	if svc.Image != "postgres:15" {
-		t.Errorf("service image = %q, want postgres:15", svc.Image)
+	if svc.Image != "postgres:${{ matrix.postgres }}" {
+		t.Errorf("service image = %q, want the matrix version", svc.Image)
+	}
+	// 15 is the documented minimum; the later majors are the ones hosts run.
+	if got, want := conformance.Strategy.Matrix["postgres"], []string{"15", "16", "17", "18"}; !slices.Equal(got, want) {
+		t.Errorf("PostgreSQL matrix = %v, want %v", got, want)
 	}
 	for _, envKey := range []string{"POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD"} {
 		if _, ok := svc.Env[envKey]; !ok {
@@ -423,4 +436,48 @@ func goModDirective(goMod, keyword string) (string, bool) {
 		return fields[1], true
 	}
 	return "", false
+}
+
+// TestE2EStaticAndRaceChecksRun asserts that CI runs the checks a plain
+// go test does not: the race detector with a database, the linter and the
+// vulnerability scan.
+func TestE2EStaticAndRaceChecksRun(t *testing.T) {
+	raw, _ := readCIWorkflow(t)
+	race := requireJob(t, raw, "race")
+	if race.Env[testDatabaseURLEnv] == "" || race.Services["postgres"].Image == "" {
+		t.Error("race job has no database; every database test would skip")
+	}
+	commands := func(j job) string {
+		var b strings.Builder
+		for _, s := range j.Steps {
+			b.WriteString(s.Uses + "\n" + s.Run + "\n")
+		}
+		return b.String()
+	}
+	if !strings.Contains(commands(race), "go test -race ./...") {
+		t.Error("race job does not run go test -race ./...")
+	}
+	checks := commands(requireJob(t, raw, "checks"))
+	for _, want := range []string{"go vet ./...", "golangci/golangci-lint-action@", "govulncheck@"} {
+		if !strings.Contains(checks, want) {
+			t.Errorf("checks job does not run %s", want)
+		}
+	}
+}
+
+// TestE2EReleaseWaitsForCI asserts that a pushed tag gets a Release only
+// after the whole CI workflow passed on the tagged commit.
+func TestE2EReleaseWaitsForCI(t *testing.T) {
+	ci, _ := readCIWorkflow(t)
+	if _, ok := ci.On["workflow_call"]; !ok {
+		t.Error("ci.yml cannot be called by the release workflow")
+	}
+	var release workflow
+	if err := yaml.Unmarshal([]byte(readFile(t, filepath.Join(repoRoot(t), ".github/workflows/release.yml"))), &release); err != nil {
+		t.Fatalf("parse release.yml: %v", err)
+	}
+	needs := requireJob(t, release, "release").Needs
+	if got := release.Jobs[needs].Uses; got != "./.github/workflows/ci.yml" {
+		t.Errorf("release job needs %q, which runs %q; want the CI workflow", needs, got)
+	}
 }

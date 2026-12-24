@@ -21,6 +21,7 @@ wicket-pg/
 │   ├── client_registration.go   #   ClientRegistrationStore（DCR + ClientOriginLookup，墓碑同行，revision 守卫）
 │   ├── session.go               #   SessionStore（会话，text[] 原子追加）
 │   ├── key_records.go           #   KeyRecordStore（密钥记录，部分唯一索引）
+│   ├── stored_key.go / retrying_pool.go / failure_log.go  # 句柄摘要 / 40001 重发 / 失败日志
 │   └── *_test.go                #   单测（基座/编解码/错误映射/ConformsTo/按条件移除 scoped_removal_test.go/PAR 与 DCR nil 守卫）
 ├── migrations/                  # ★ 迁移入口
 │   ├── migrations.go            #   Up / Down（go:embed *.sql，幂等记账）
@@ -38,6 +39,8 @@ wicket-pg/
 │   ├── 000006_client_registrations.down.sql
 │   ├── 000007_version_guards_session_renewed.up.sql  # 设备流 / CIBA version 列 + sessions.renewed 列（回填）
 │   ├── 000007_version_guards_session_renewed.down.sql
+│   ├── 000008_hashed_bearer_handles.up.sql   # 五张表的句柄改存 SHA-256 摘要（不可逆）
+│   ├── 000008_hashed_bearer_handles.down.sql
 │   └── *_audit_test.go          #   时钟审计 / schema 记录三方一致审计
 ├── tests/
 │   ├── lineage/                 # ★ 血缘门禁（CI 第一个 job）
@@ -49,9 +52,12 @@ wicket-pg/
 │   │   ├── session_fixture_test.go # session 套件入口
 │   │   ├── keymgmt_fixture_test.go # keymgmt 套件入口
 │   │   └── *_test.go            #   套件外的补充断言（独立拷贝语义等）
-│   └── e2e/                     #   真实 PostgreSQL e2e（25 个文件，118 个测试函数）
+│   └── e2e/                     #   真实 PostgreSQL e2e（28 个文件，124 个测试函数）
 │       ├── migrations_e2e_test.go        # 迁移生命周期/幂等/回滚/search_path
 │       ├── schema_record_e2e_test.go     # schema 契约列级断言
+│       ├── wicket_host_e2e_test.go       # 真实 wicket 宿主走签发、刷新、内省、撤销
+│       ├── handles_at_rest_e2e_test.go   # 句柄落库形态与 000008 存量换算
+│       ├── isolation_e2e_test.go         # 更高默认隔离级别下的并发结果
 │       ├── ci_job_e2e_test.go            # CI 配置静态契约（yaml 解析）
 │       ├── readme_quickstart_e2e_test.go # README 快速开始示例可编译性
 │       ├── scoped_removal_*_e2e_test.go  # 000004 定位列写值/回填与按条件移除效果
@@ -86,14 +92,14 @@ wicket-pg/
 - **门禁自证**：`discrimination_test.go` 故意构造违规（缺版权头、带上游标注）验证门禁判别力，本身也是门禁的一部分。
 - **迁移与 store 三方一致**：`migrations/schema_record_audit_test.go` 审计「设计记录 ↔ 迁移 SQL ↔ store 源码」一致；`clock_audit_test.go` 审计 SQL 无时钟函数。
 
-## 四、测试总量与分布（178 个测试函数，按 `^func Test` 计）
+## 四、测试总量与分布（187 个测试函数，按 `^func Test` 计）
 
 | 包 | 数量 |
 |---|---|
-| `store/` 单测 | 26 |
+| `store/` 单测 | 29 |
 | `migrations/` 审计 | 5 |
 | `tests/conformance/` | 23（含 11 个套件入口 + 补充断言） |
-| `tests/e2e/` | 118 |
+| `tests/e2e/` | 124 |
 | `tests/lineage/` | 6（3 门禁 + 3 探针） |
 
 ## 五、构建与测试命令

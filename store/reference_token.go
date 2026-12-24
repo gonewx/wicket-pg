@@ -11,7 +11,6 @@ import (
 
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
-	"github.com/gonewx/wicket/storage/storagetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -41,6 +40,9 @@ func NewReferenceTokenStore(pool *pgxpool.Pool, logger *slog.Logger) *ReferenceT
 // written to the client_id / session_id locator columns (empty as NULL).
 func (s *ReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle string, token *models.Token) (err error) {
 	defer s.logFailure("ReferenceTokenStore.StoreReferenceToken", &err)
+	if token == nil {
+		return errNilRecord
+	}
 	payload, err := s.codec.encode(token)
 	if err != nil {
 		return fmt.Errorf("store reference token payload: %w", err)
@@ -48,7 +50,7 @@ func (s *ReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle st
 	expiresAt := token.CreationTime.Add(time.Duration(token.Lifetime) * time.Second)
 	_, err = s.pool.Exec(ctx,
 		"INSERT INTO reference_tokens (handle, client_id, session_id, expires_at, payload) VALUES ($1, $2, $3, $4, $5)",
-		handle, nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId()), expiresAt, payload)
+		storedKey(handle), nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId()), expiresAt, payload)
 	if err != nil {
 		return mapDuplicateErr(err, storage.ErrDuplicateHandle)
 	}
@@ -62,12 +64,9 @@ func (s *ReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle st
 // (nil, nil).
 func (s *ReferenceTokenStore) GetReferenceToken(ctx context.Context, handle string) (_ *models.Token, err error) {
 	defer s.logFailure("ReferenceTokenStore.GetReferenceToken", &err)
-	if !storableText(handle) {
-		return nil, storage.ErrNotFound
-	}
 	var payload []byte
 	err = s.pool.QueryRow(ctx,
-		"SELECT payload FROM reference_tokens WHERE handle = $1", handle).Scan(&payload)
+		"SELECT payload FROM reference_tokens WHERE handle = $1", storedKey(handle)).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
@@ -84,7 +83,7 @@ func (s *ReferenceTokenStore) GetReferenceToken(ctx context.Context, handle stri
 func (s *ReferenceTokenStore) RemoveReferenceToken(ctx context.Context, handle string) (err error) {
 	defer s.logFailure("ReferenceTokenStore.RemoveReferenceToken", &err)
 	_, err = s.pool.Exec(ctx,
-		"DELETE FROM reference_tokens WHERE handle = $1", handle)
+		"DELETE FROM reference_tokens WHERE handle = $1", storedKey(handle))
 	if err != nil {
 		return fmt.Errorf("remove reference token: %w", err)
 	}
@@ -200,5 +199,5 @@ func (s *ReferenceTokenStore) RemoveExpired(ctx context.Context, cutoff time.Tim
 
 // ConformsTo reports the suite version this adapter is verified against.
 func (s *ReferenceTokenStore) ConformsTo() string {
-	return storagetest.SuiteVersion
+	return verifiedSuiteVersion
 }

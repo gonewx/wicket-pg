@@ -66,7 +66,7 @@ logger.Debug("token lookup", "handle", handle)                          // ❌
 
 - **目录职责**：`store/` 适配器实现 · `migrations/` 嵌入 SQL · `tests/lineage/` 血缘门禁 · `tests/conformance/` 契约套件调用点 · `tests/e2e/` 真实库语义测试 · `internal/lineage/` 预留。
 - **构造器形态**：`NewXxxStore(pool *pgxpool.Pool, logger *slog.Logger) *XxxStore`——只组装基座，不创建/关闭 pool。
-- **合规凭证**：每个 store 暴露**单值签名** `ConformsTo() string`，返回所属套件的 `SuiteVersion`（grant 族 → `storagetest.SuiteVersion`；session → `sessiontest.SuiteVersion`；keymgmt → `keymgmttest.SuiteVersion`）。`store/conforms_to_test.go` 编译期断言签名。
+- **合规凭证**：每个 store 暴露**单值签名** `ConformsTo() string`，函数体只能是 `return verifiedSuiteVersion`（`store/base.go`）。升级 wicket 后先让三套件全绿，再改这个常量；生产代码不得 import 套件包。`store/conforms_to_test.go` 编译期断言签名。
 - **迁移文件**：`NNNNNN_name.up.sql` / `.down.sql`（golang-migrate 兼容），`go:embed` 嵌入；改名/加表必须同步更新 `docs/schema-design-record.md`（`schema_record_audit_test.go` 三方一致审计）。
 - **CI 配置**：改 `ci.yml` 必须同步更新 `tests/e2e/ci_job_e2e_test.go`（静态断言）；禁止把 `${{ github.event.* }}` 插进 `run:` 块。
 

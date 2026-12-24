@@ -51,7 +51,7 @@ func TestFileHeaderGateDetectsViolation(t *testing.T) {
 	if err := os.MkdirAll(probeDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll %s: %v", probeDir, err)
 	}
-	defer os.RemoveAll(probeDir)
+	defer func() { _ = os.RemoveAll(probeDir) }()
 
 	badFile := filepath.Join(probeDir, "bad_header.go")
 	if err := os.WriteFile(badFile, []byte("package probe\n"), 0o644); err != nil {
@@ -84,7 +84,7 @@ func TestMarkerGateDetectsViolation(t *testing.T) {
 	if err := os.MkdirAll(probeDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll %s: %v", probeDir, err)
 	}
-	defer os.RemoveAll(probeDir)
+	defer func() { _ = os.RemoveAll(probeDir) }()
 
 	// The violating marker is assembled at runtime so this file never
 	// contains the literal phrase the gate searches for.
@@ -119,7 +119,7 @@ func TestCommitGateDetectsViolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 
 	// A minimal repository: go.mod lets findRepoRoot resolve inside the
 	// probe repo; the compiled gate binary is self-contained and does not

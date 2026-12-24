@@ -47,7 +47,7 @@ func handleExists(t *testing.T, pool *pgxpool.Pool, table, handle string) bool {
 	t.Helper()
 	var ok bool
 	if err := pool.QueryRow(t.Context(),
-		"SELECT EXISTS (SELECT 1 FROM "+table+" WHERE handle = $1)", handle).Scan(&ok); err != nil {
+		"SELECT EXISTS (SELECT 1 FROM "+table+" WHERE handle = $1)", storedHandle(handle)).Scan(&ok); err != nil {
 		t.Fatalf("probe %s handle %s: %v", table, handle, err)
 	}
 	return ok
@@ -123,8 +123,8 @@ func TestE2ETakeDeletesRow(t *testing.T) {
 	t.Run("corrupt payload", func(t *testing.T) {
 		ctx := t.Context()
 		if _, err := pool.Exec(ctx,
-			`INSERT INTO authorization_codes (handle, payload) VALUES ($1, '{"payload":"!!"}'::jsonb)`,
-			"take-bad"); err != nil {
+			`INSERT INTO authorization_codes (handle, payload) VALUES ($1, '{"version":1,"payload":"!!"}'::jsonb)`,
+			storedHandle("take-bad")); err != nil {
 			t.Fatalf("insert corrupt payload row: %v", err)
 		}
 		code, err := codes.TakeAuthorizationCode(ctx, "take-bad")

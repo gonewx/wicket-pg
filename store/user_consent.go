@@ -11,7 +11,6 @@ import (
 
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
-	"github.com/gonewx/wicket/storage/storagetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -41,6 +40,9 @@ func NewUserConsentStore(pool *pgxpool.Pool, logger *slog.Logger) *UserConsentSt
 // the record as never expiring.
 func (s *UserConsentStore) StoreUserConsent(ctx context.Context, consent *models.Consent) (err error) {
 	defer s.logFailure("UserConsentStore.StoreUserConsent", &err)
+	if consent == nil {
+		return errNilRecord
+	}
 	payload, err := s.codec.encode(consent)
 	if err != nil {
 		return fmt.Errorf("store user consent payload: %w", err)
@@ -159,5 +161,5 @@ func (s *UserConsentStore) RemoveExpired(ctx context.Context, cutoff time.Time) 
 
 // ConformsTo reports the suite version this adapter is verified against.
 func (s *UserConsentStore) ConformsTo() string {
-	return storagetest.SuiteVersion
+	return verifiedSuiteVersion
 }

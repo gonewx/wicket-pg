@@ -11,7 +11,6 @@ import (
 
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
-	"github.com/gonewx/wicket/storage/storagetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -38,6 +37,9 @@ func NewAuthorizationCodeStore(pool *pgxpool.Pool, logger *slog.Logger) *Authori
 // locator columns (empty values as NULL).
 func (s *AuthorizationCodeStore) StoreAuthorizationCode(ctx context.Context, handle string, code *models.AuthorizationCode) (err error) {
 	defer s.logFailure("AuthorizationCodeStore.StoreAuthorizationCode", &err)
+	if code == nil {
+		return errNilRecord
+	}
 	payload, err := s.codec.encode(code)
 	if err != nil {
 		return fmt.Errorf("store authorization code payload: %w", err)
@@ -45,7 +47,7 @@ func (s *AuthorizationCodeStore) StoreAuthorizationCode(ctx context.Context, han
 	expiresAt := code.CreationTime.Add(time.Duration(code.Lifetime) * time.Second)
 	_, err = s.pool.Exec(ctx,
 		"INSERT INTO authorization_codes (handle, client_id, session_id, expires_at, payload) VALUES ($1, $2, $3, $4, $5)",
-		handle, nullIfEmpty(code.ClientId), nullIfEmpty(code.SessionId), expiresAt, payload)
+		storedKey(handle), nullIfEmpty(code.ClientId), nullIfEmpty(code.SessionId), expiresAt, payload)
 	if err != nil {
 		return mapDuplicateErr(err, storage.ErrDuplicateHandle)
 	}
@@ -59,12 +61,9 @@ func (s *AuthorizationCodeStore) StoreAuthorizationCode(ctx context.Context, han
 // (nil, nil).
 func (s *AuthorizationCodeStore) GetAuthorizationCode(ctx context.Context, handle string) (_ *models.AuthorizationCode, err error) {
 	defer s.logFailure("AuthorizationCodeStore.GetAuthorizationCode", &err)
-	if !storableText(handle) {
-		return nil, storage.ErrNotFound
-	}
 	var payload []byte
 	err = s.pool.QueryRow(ctx,
-		"SELECT payload FROM authorization_codes WHERE handle = $1", handle).Scan(&payload)
+		"SELECT payload FROM authorization_codes WHERE handle = $1", storedKey(handle)).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
@@ -81,7 +80,7 @@ func (s *AuthorizationCodeStore) GetAuthorizationCode(ctx context.Context, handl
 func (s *AuthorizationCodeStore) RemoveAuthorizationCode(ctx context.Context, handle string) (err error) {
 	defer s.logFailure("AuthorizationCodeStore.RemoveAuthorizationCode", &err)
 	_, err = s.pool.Exec(ctx,
-		"DELETE FROM authorization_codes WHERE handle = $1", handle)
+		"DELETE FROM authorization_codes WHERE handle = $1", storedKey(handle))
 	if err != nil {
 		return fmt.Errorf("remove authorization code: %w", err)
 	}
@@ -104,12 +103,9 @@ func (s *AuthorizationCodeStore) RemoveAuthorizationCode(ctx context.Context, ha
 // then misses with storage.ErrNotFound.
 func (s *AuthorizationCodeStore) TakeAuthorizationCode(ctx context.Context, handle string) (_ *models.AuthorizationCode, err error) {
 	defer s.logFailure("AuthorizationCodeStore.TakeAuthorizationCode", &err)
-	if !storableText(handle) {
-		return nil, storage.ErrNotFound
-	}
 	var payload []byte
 	err = s.pool.QueryRow(ctx,
-		"DELETE FROM authorization_codes WHERE handle = $1 RETURNING payload", handle).Scan(&payload)
+		"DELETE FROM authorization_codes WHERE handle = $1 RETURNING payload", storedKey(handle)).Scan(&payload)
 	if err != nil {
 		return nil, fmt.Errorf("take authorization code: %w", mapReadErr(err, storage.ErrNotFound))
 	}
@@ -177,7 +173,7 @@ func (s *AuthorizationCodeStore) RemoveExpired(ctx context.Context, cutoff time.
 
 // ConformsTo reports the suite version this adapter is verified against.
 func (s *AuthorizationCodeStore) ConformsTo() string {
-	return storagetest.SuiteVersion
+	return verifiedSuiteVersion
 }
 
 // handlePrefix caps a handle at eight characters for log records; full

@@ -49,11 +49,11 @@ func TestE2EDeviceFlowDualCodeColumns(t *testing.T) {
 	var handle, userCode string
 	err := pool.QueryRow(t.Context(),
 		"SELECT handle, user_code FROM device_codes WHERE handle = $1",
-		"device-1").Scan(&handle, &userCode)
+		storedHandle("device-1")).Scan(&handle, &userCode)
 	if err != nil {
 		t.Fatalf("query device_codes columns: %v", err)
 	}
-	if handle != "device-1" {
+	if handle != storedHandle("device-1") {
 		t.Errorf("handle column = %q, want device-1", handle)
 	}
 	if userCode != "user-1" {
@@ -63,7 +63,7 @@ func TestE2EDeviceFlowDualCodeColumns(t *testing.T) {
 	var rows int
 	if err := pool.QueryRow(t.Context(),
 		"SELECT count(*) FROM device_codes WHERE handle = $1 AND user_code = $2",
-		"device-1", "user-1").Scan(&rows); err != nil {
+		storedHandle("device-1"), "user-1").Scan(&rows); err != nil {
 		t.Fatalf("count dual-code row: %v", err)
 	}
 	if rows != 1 {
@@ -165,7 +165,7 @@ func assertDeviceFlowExpiresAt(t *testing.T, pool *pgxpool.Pool, deviceCode stri
 	t.Helper()
 	var got time.Time
 	err := pool.QueryRow(t.Context(),
-		"SELECT expires_at FROM device_codes WHERE handle = $1", deviceCode).Scan(&got)
+		"SELECT expires_at FROM device_codes WHERE handle = $1", storedHandle(deviceCode)).Scan(&got)
 	if err != nil {
 		t.Fatalf("query expires_at for %s: %v", deviceCode, err)
 	}

@@ -32,7 +32,9 @@ func NewKeyRecordStore(pool *pgxpool.Pool, logger *slog.Logger) *KeyRecordStore
 
 - `pool` 为宿主所有：构造器不创建、不关闭，store 不实现 `io.Closer`。
 - `logger` 可 nil，回退 `slog.Default()`。操作失败时记一条 Error（方法名 + SQLSTATE 或 Go 错误类型），哨兵错误与调用方取消不记。
-- 查找键含 NUL 或非法 UTF-8 时按未命中处理，不发 SQL。
+- 查找键含 NUL 或非法 UTF-8 时按未命中处理。
+- 传入 nil 记录返回错误，不 panic。
+- 授权码、刷新令牌、引用令牌、设备码与 CIBA 请求号落库时只存 SHA-256 摘要（000008）；端口入参与返回值不变。
 
 ### 授权码（`storage.AuthorizationCodeStore`）
 
@@ -228,11 +230,11 @@ func Down(ctx context.Context, pool *pgxpool.Pool) error  // 逆序回滚已应�
 
 | Store | 值 |
 |---|---|
-| 九个 grant 族 store（含 `PushedAuthorizationRequestStore` 与 `ClientRegistrationStore`） | `storagetest.SuiteVersion`（`"6.0.0"`） |
-| `SessionStore` | `sessiontest.SuiteVersion`（`"6.0.0"`） |
-| `KeyRecordStore` | `keymgmttest.SuiteVersion`（`"6.0.0"`） |
+| 九个 grant 族 store（含 `PushedAuthorizationRequestStore` 与 `ClientRegistrationStore`） | `"6.0.0"`，与 `storagetest.SuiteVersion` 比对 |
+| `SessionStore` | `"6.0.0"`，与 `sessiontest.SuiteVersion` 比对 |
+| `KeyRecordStore` | `"6.0.0"`，与 `keymgmttest.SuiteVersion` 比对 |
 
-返回值直接取自套件常量，不硬编码；wicket v0.15.0 下三套件同步为 `6.0.0`（wicket 自 v0.3.0 起让三套件版本同步递进；v0.10.0 因 `storage.RefreshTokenStore` 新增方法从 3.0.0 递进到 4.0.0，v0.13.0 因设备流 / CIBA 端口改签名递进到 5.0.0，v0.15.0 因 `session.Store` 新增方法递进到 6.0.0；本仓没有面向 5.0.0 的发布）。宿主在装配期分别与对应套件的 `SuiteVersion` 比对。注意：Go 在一次构建中只选定一个 wicket 版本，store 返回的常量与宿主比对用的常量来自同一个包，因此该比对在同一构建内恒成立；返回值的可信度来自本仓的交付纪律——依赖升级、方法补齐与套件全绿原子交付（AD-11 修订），声称的版本即本仓已通过的套件版本。
+返回值是本模块的常量 `verifiedSuiteVersion`，即本仓已通过的套件版本；wicket v0.15.0 下三套件同步为 `6.0.0`（wicket 自 v0.3.0 起让三套件版本同步递进；v0.10.0 因 `storage.RefreshTokenStore` 新增方法从 3.0.0 递进到 4.0.0，v0.13.0 因设备流 / CIBA 端口改签名递进到 5.0.0，v0.15.0 因 `session.Store` 新增方法递进到 6.0.0；本仓没有面向 5.0.0 的发布）。宿主在装配期分别与对应套件的 `SuiteVersion` 比对。宿主引入更新的 wicket 时两者会不相等，说明本适配器尚未在该套件版本上验证过（v0.5.0 及更早版本直接返回套件常量，该比对恒成立）。
 
 ## 六、宿主集成最小示例（完整见 README.md）
 

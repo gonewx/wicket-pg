@@ -2,6 +2,7 @@
 # CHANGELOG.md 的 [X.Y.Z] 段落（去掉底部链接定义行）。
 # GitHub 页面的“最新版本”只看 Release，不看 tag；没有这一步，tag 推上去后
 # Releases 区块不会更新。
+# - 先在该 tag 的提交上跑完整 CI（ci.yml），通过后才创建 Release。
 # - Release 已存在时跳过，不覆盖手工改过的正文。
 # - 段落缺失（tag 时 CHANGELOG 未定版）时仍创建 Release，正文指向 CHANGELOG，
 #   并给出 warning 注解，便于事后手工补正文。
@@ -18,11 +19,17 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   release:
+    needs: ci
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 5
     steps:
       - name: Checkout

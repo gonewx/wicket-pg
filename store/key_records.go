@@ -11,7 +11,6 @@ import (
 	"math"
 
 	"github.com/gonewx/wicket/keymgmt"
-	"github.com/gonewx/wicket/keymgmt/keymgmttest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -71,6 +70,9 @@ func (s *KeyRecordStore) Get(ctx context.Context, handle string) (_ *keymgmt.Rec
 // failure.
 func (s *KeyRecordStore) Create(ctx context.Context, record *keymgmt.Record) (err error) {
 	defer s.logFailure("KeyRecordStore.Create", &err)
+	if record == nil {
+		return errNilRecord
+	}
 	enc := *record
 	enc.Version = 1
 	payload, err := s.codec.encode(&enc)
@@ -98,6 +100,9 @@ func (s *KeyRecordStore) Create(ctx context.Context, record *keymgmt.Record) (er
 // the caller object untouched.
 func (s *KeyRecordStore) Update(ctx context.Context, record *keymgmt.Record, expectedVersion uint64) (err error) {
 	defer s.logFailure("KeyRecordStore.Update", &err)
+	if record == nil {
+		return errNilRecord
+	}
 	// The version column is bigint: expectedVersion+1 must stay inside the
 	// int64 range. Unreachable in practice; defensive (AD-3).
 	if expectedVersion >= math.MaxInt64 {
@@ -182,5 +187,5 @@ func (s *KeyRecordStore) List(ctx context.Context) (_ []*keymgmt.Record, err err
 
 // ConformsTo reports the suite version this adapter is verified against.
 func (s *KeyRecordStore) ConformsTo() string {
-	return keymgmttest.SuiteVersion
+	return verifiedSuiteVersion
 }

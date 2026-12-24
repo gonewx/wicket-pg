@@ -4,8 +4,16 @@ All notable changes to this project are documented in this file; releases before
 
 ## [Unreleased]
 
+### Upgrading from 0.5.0
+
+- **Stop every 0.5.0 writer, then run `migrations.Up`.** `000008` rewrites the handles of five tables in one transaction; 0.5.0 and this version cannot read each other's rows. Tokens already issued stay valid.
+- **`000008` cannot be undone.** After a rollback, holders of existing tokens must authorize again. Take a backup first.
+- **Hosts coming from wicket v0.1.x must complete the refresh token backfill on 0.5.0** before moving to this version, because it reads handles from the database.
+
 ### Security
 
+- Authorization codes, refresh tokens, reference tokens, device codes and CIBA request ids are stored as SHA-256 digests (migration `000008_hashed_bearer_handles`). Before, anyone who could read the database or a backup could redeem them.
+- The device flow store no longer logs a prefix of the user code at Debug level; it was most of the code.
 - Requires pgx v5.13.0 (0.5.0 requires v5.10.0). pgx v5.12.0 fixes GHSA-j38q-h3ph-jjpq and GHSA-95fj-3fxw-g62g, v5.13.0 fixes GHSA-w9rp-vfrh-q8vv.
 - The README and the deployment guide state that hosts using `KeyRecordStore` must enable wicket's data protection with a key of their own. Without it, the signing key can be recovered from one `key_records` row.
 
@@ -15,8 +23,14 @@ All notable changes to this project are documented in this file; releases before
 - `migrations.Up` and `migrations.Down` return the new `migrations.ErrUnknownVersion`, and change nothing, when `schema_migrations` records a version the build does not carry. A host rolled back to an older build no longer starts on a newer schema.
 - A failed store operation is logged at Error level with the store method and the SQLSTATE or Go error type, without handles or stored content. Missing records, duplicates, version conflicts and cancelled callers are not logged.
 
+- `ConformsTo()` returns the suite version this module was verified against. Before, it returned the constant of whatever wicket version the host built with, so a comparison could never fail.
+- A payload container of an unknown version, or one marked as data protected, is a decode error.
+- A GitHub Release is created only after CI passed on the tagged commit. CI covers PostgreSQL 15 through 18, the race detector, a linter and a vulnerability scan.
+
 ### Fixed
 
+- Concurrent redemptions and updates return the documented errors when the database defaults to REPEATABLE READ or SERIALIZABLE; before, they failed with SQLSTATE 40001.
+- A nil record returns an error instead of a panic.
 - `ReferenceTokenStore.RemoveReferenceTokens` reads only the rows of the given client, through the `client_id` index. Before, it decoded the whole table, and one undecodable record of any client failed every revocation.
 - Several hosts can call `migrations.Up` at the same time; before, all but one could fail on an empty database or with a migration pending. Builds up to 0.5.0 do not take the lock.
 - Looking up a handle that contains a NUL or invalid UTF-8 returns the not-found error (an empty slice from `FindClientsByAllowedOrigin`) instead of a database error.

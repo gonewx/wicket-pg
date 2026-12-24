@@ -12,7 +12,6 @@ import (
 
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
-	"github.com/gonewx/wicket/storage/storagetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -43,6 +42,9 @@ func NewPersistedGrantStore(pool *pgxpool.Pool, logger *slog.Logger) *PersistedG
 // expiring.
 func (s *PersistedGrantStore) Store(ctx context.Context, grant *models.PersistedGrant) (err error) {
 	defer s.logFailure("PersistedGrantStore.Store", &err)
+	if grant == nil {
+		return errNilRecord
+	}
 	payload, err := s.codec.encode(grant)
 	if err != nil {
 		return fmt.Errorf("store persisted grant payload: %w", err)
@@ -169,7 +171,7 @@ func (s *PersistedGrantStore) RemoveExpired(ctx context.Context, cutoff time.Tim
 
 // ConformsTo reports the suite version this adapter is verified against.
 func (s *PersistedGrantStore) ConformsTo() string {
-	return storagetest.SuiteVersion
+	return verifiedSuiteVersion
 }
 
 // buildFilter renders the WHERE clause and arguments for the persisted

@@ -14,7 +14,7 @@ func TestNewBaseNilLoggerFallsBackToDefault(t *testing.T) {
 	if b.logger != slog.Default() {
 		t.Errorf("newBase(nil, nil).logger = %v, want slog.Default()", b.logger)
 	}
-	if b.pool != nil {
+	if b.pool.Pool != nil {
 		t.Errorf("newBase(nil, nil).pool = %v, want nil", b.pool)
 	}
 	if b.codec == nil {

@@ -12,7 +12,6 @@ import (
 
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
-	"github.com/gonewx/wicket/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -45,6 +44,9 @@ func NewDeviceFlowStore(pool *pgxpool.Pool, logger *slog.Logger) *DeviceFlowStor
 // written to the session_id locator column (empty as NULL).
 func (s *DeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, deviceCode string, userCode string, data *models.DeviceCode) (err error) {
 	defer s.logFailure("DeviceFlowStore.StoreDeviceAuthorization", &err)
+	if data == nil {
+		return errNilRecord
+	}
 	enc := *data
 	enc.Version = 1
 	payload, err := s.codec.encode(&enc)
@@ -54,14 +56,12 @@ func (s *DeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, deviceCo
 	expiresAt := data.CreationTime.Add(time.Duration(data.Lifetime) * time.Second)
 	_, err = s.pool.Exec(ctx,
 		"INSERT INTO device_codes (handle, user_code, session_id, version, expires_at, payload) VALUES ($1, $2, $3, 1, $4, $5)",
-		deviceCode, userCode, nullIfEmpty(data.SessionId), expiresAt, payload)
+		storedKey(deviceCode), userCode, nullIfEmpty(data.SessionId), expiresAt, payload)
 	if err != nil {
 		return mapDuplicateErr(err, storage.ErrDuplicateHandle)
 	}
 	data.Version = 1
-	s.logger.Debug("device authorization stored",
-		"device_code_prefix", handlePrefix(deviceCode),
-		"user_code_prefix", handlePrefix(userCode))
+	s.logger.Debug("device authorization stored", "device_code_prefix", handlePrefix(deviceCode))
 	return nil
 }
 
@@ -70,11 +70,8 @@ func (s *DeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, deviceCo
 // result is never (nil, nil).
 func (s *DeviceFlowStore) FindByDeviceCode(ctx context.Context, deviceCode string) (_ *models.DeviceCode, err error) {
 	defer s.logFailure("DeviceFlowStore.FindByDeviceCode", &err)
-	if !storableText(deviceCode) {
-		return nil, storage.ErrNotFound
-	}
 	data, err := s.scanRecord(s.pool.QueryRow(ctx,
-		"SELECT version, payload FROM device_codes WHERE handle = $1", deviceCode))
+		"SELECT version, payload FROM device_codes WHERE handle = $1", storedKey(deviceCode)))
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
@@ -95,7 +92,7 @@ func (s *DeviceFlowStore) FindByUserCode(ctx context.Context, userCode string) (
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
-	s.logger.Debug("device authorization read", "user_code_prefix", handlePrefix(userCode), "found", true)
+	s.logger.Debug("device authorization read", "found", true)
 	return data, nil
 }
 
@@ -110,6 +107,9 @@ func (s *DeviceFlowStore) FindByUserCode(ctx context.Context, userCode string) (
 // storage.ErrVersionConflict and leaves the record unchanged.
 func (s *DeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string, data *models.DeviceCode, expectedVersion int) (err error) {
 	defer s.logFailure("DeviceFlowStore.UpdateByUserCode", &err)
+	if data == nil {
+		return errNilRecord
+	}
 	enc := *data
 	enc.Version = expectedVersion + 1
 	payload, err := s.codec.encode(&enc)
@@ -126,7 +126,7 @@ func (s *DeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string,
 	}
 	if tag.RowsAffected() == 1 {
 		data.Version = expectedVersion + 1
-		s.logger.Debug("device authorization updated", "user_code_prefix", handlePrefix(userCode))
+		s.logger.Debug("device authorization updated")
 		return nil
 	}
 	var one int
@@ -148,11 +148,8 @@ func (s *DeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string,
 // fail with (nil, storage.ErrNotFound). Expiry is not judged.
 func (s *DeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode string) (_ *models.DeviceCode, err error) {
 	defer s.logFailure("DeviceFlowStore.TakeByDeviceCode", &err)
-	if !storableText(deviceCode) {
-		return nil, storage.ErrNotFound
-	}
 	data, err := s.scanRecord(s.pool.QueryRow(ctx,
-		"DELETE FROM device_codes WHERE handle = $1 RETURNING version, payload", deviceCode))
+		"DELETE FROM device_codes WHERE handle = $1 RETURNING version, payload", storedKey(deviceCode)))
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
@@ -166,7 +163,7 @@ func (s *DeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode strin
 func (s *DeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCode string) (err error) {
 	defer s.logFailure("DeviceFlowStore.RemoveByDeviceCode", &err)
 	_, err = s.pool.Exec(ctx,
-		"DELETE FROM device_codes WHERE handle = $1", deviceCode)
+		"DELETE FROM device_codes WHERE handle = $1", storedKey(deviceCode))
 	if err != nil {
 		return fmt.Errorf("remove device authorization: %w", err)
 	}
@@ -212,7 +209,7 @@ func (s *DeviceFlowStore) RemoveExpired(ctx context.Context, cutoff time.Time) (
 
 // ConformsTo reports the suite version this adapter is verified against.
 func (s *DeviceFlowStore) ConformsTo() string {
-	return storagetest.SuiteVersion
+	return verifiedSuiteVersion
 }
 
 // scanRecord decodes one (version, payload) row into an independent record

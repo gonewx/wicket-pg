@@ -12,7 +12,6 @@ import (
 
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
-	"github.com/gonewx/wicket/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -297,5 +296,5 @@ func (s *ClientRegistrationStore) FindClientsByAllowedOrigin(ctx context.Context
 
 // ConformsTo reports the suite version this adapter is verified against.
 func (s *ClientRegistrationStore) ConformsTo() string {
-	return storagetest.SuiteVersion
+	return verifiedSuiteVersion
 }

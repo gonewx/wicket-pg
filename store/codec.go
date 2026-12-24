@@ -6,6 +6,7 @@ package store
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 )
 
 // payloadVersion is the version recorded in every payload container. The
@@ -50,11 +51,15 @@ func (payloadCodec) encode(v any) (string, error) {
 }
 
 // decode reverses encode: it parses the container, base64-decodes the
-// payload field, and unmarshals the model bytes into v.
+// payload field, and unmarshals the model bytes into v. A container this
+// build does not write, such as one of a later version, is an error.
 func (payloadCodec) decode(data []byte, v any) error {
 	var container payloadContainer
 	if err := json.Unmarshal(data, &container); err != nil {
 		return err
+	}
+	if container.Version != payloadVersion || container.DataProtected {
+		return fmt.Errorf("unsupported payload container: version %d, data protected %t", container.Version, container.DataProtected)
 	}
 	model, err := base64.StdEncoding.DecodeString(container.Payload)
 	if err != nil {

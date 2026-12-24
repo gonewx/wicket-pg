@@ -125,6 +125,8 @@ erDiagram
 - **按条件移除（AD-13）**：空参数直接返回 `(0, nil)`、不发 SQL；否则单语句 `DELETE ... WHERE <定位列> = $1`，返回 `RowsAffected`。
 - **清理**：`expires_at` 列（session 特例叫 `expires`）+ 对应索引，这两类列为 NULL 表示永不过期；PAR 的回收列 `retention_expiration` 为 `NOT NULL`，没有 NULL 形态，零值照常回收。
 - **版本守卫**：`refresh_tokens`、`key_records`、`device_codes` 与 `backchannel_auth_requests`（后两者迁移 000007）有 `version bigint` 列，`client_registrations` 有同义的 `revision bigint` 列（AD-3）。
+- **句柄摘要（迁移 000008）**：授权码、刷新令牌、引用令牌、设备码与 CIBA 请求号的 `handle` 列存 `sha256:` 加摘要，经 `storedKey` 换算，见 schema 设计记录例外 14。
+- **隔离级别**：store 按 READ COMMITTED 编写；`baseStore.pool` 对单语句的 `40001` 自动重发（上限 10 次），显式事务固定 READ COMMITTED，因此数据库默认级别更高时并发结果不变。
 - **会话续期（迁移 000007）**：`sessions.renewed` 与既有的 `expires` 列是 `Renewed` / `Expires` 的权威来源；`RenewSession` / `TouchSession` 为单语句 UPDATE，只改这两列、不写 payload 与 `client_ids`，不覆盖并发追加的 client。
 - **唯一性**：`key_records` 部分唯一索引（`phase <> 'retired'`）；`device_codes.user_code` 唯一索引双职责（读路径 + 重复拒绝）。
 
@@ -147,7 +149,7 @@ flowchart LR
 
 - **血缘门禁**：原创作权（文件头）、零上游血缘标注、中性提交信息——先跑并 gate 住一切构建。
 - **契约套件**：十一个入口分别调用 wicket 三套件；工厂每次调用创建全新空 store（隔离 schema + 专属 pool），并行子测试互不污染；MUST 全绿，MAY 级逐条留档。
-- **合规凭证**：每个 store 暴露 `ConformsTo() string`，返回所属套件的 `SuiteVersion` 常量（grant 族 → `storagetest`，session → `sessiontest`，keymgmt → `keymgmttest`）；wicket v0.15.0 下十一个均为 `6.0.0`。
+- **合规凭证**：每个 store 暴露 `ConformsTo() string`，返回本模块验证过的套件版本 `verifiedSuiteVersion`（`store/base.go`，当前 `6.0.0`），不取宿主所用 wicket 版本的常量；`store/robustness_test.go` 要求它与三套件的 `SuiteVersion` 一致。
 
 ## 七、关键不变量（改动红线）
 

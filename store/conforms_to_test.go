@@ -91,7 +91,7 @@ var conformsToMethodBody = regexp.MustCompile(`func \([^)]*\) ConformsTo\(\) str
 
 // TestConformsToNoHardcodedVersionLiteral statically audits every store
 // source file (AC-2, AC-4): a ConformsTo body must be exactly one
-// constant-identifier return — "return <suite package>.SuiteVersion" — with
+// constant-identifier return — "return verifiedSuiteVersion" — with
 // no string literal and no hardcoded suite version, which also pins the
 // absence of internal cross-suite validation, panics, or startup rejection.
 // The version literal is assembled at runtime so this file's own source
@@ -100,9 +100,7 @@ var conformsToMethodBody = regexp.MustCompile(`func \([^)]*\) ConformsTo\(\) str
 func TestConformsToNoHardcodedVersionLiteral(t *testing.T) {
 	versionLiteral := "6" + ".0.0"
 	expectedBodies := []string{
-		"return storagetest.SuiteVersion",
-		"return sessiontest.SuiteVersion",
-		"return keymgmttest.SuiteVersion",
+		"return verifiedSuiteVersion",
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {

@@ -15,7 +15,7 @@ wicket-pg 是 [wicket](https://github.com/gonewx/wicket)（OAuth 授权服务器
 | 项 | 状态 |
 |---|---|
 | 十一个 store 实现 | ✅ 完成（九个 grant 存储族 + 会话 + 密钥记录；第八个 grant 族为 PAR 的 `PushedAuthorizationRequestStore`（迁移 000005），第九个为 DCR 的 `ClientRegistrationStore`（同时实现 `ClientOriginLookup`，迁移 000006），两者自 v0.3.0 起提供） |
-| 迁移入口 | ✅ 完成（`migrations.Up` / `Down`，go:embed SQL，幂等；`000001` 至 `000007`） |
+| 迁移入口 | ✅ 完成（`migrations.Up` / `Down`，go:embed SQL，幂等；`000001` 至 `000008`，000008 待发布） |
 | 契约套件接入 | ✅ 三组 6.0.0 套件（wicket v0.15.0）全部 MUST 级用例绿（storagetest / sessiontest / keymgmttest；session 套件自本次起同时跑 MAY 用例），十一个 `ConformsTo()` 均为 `6.0.0` |
 | 血缘门禁 | ✅ 三项全绿，判别力经探针自证 |
 | CI | ✅ 三 job（lineage-gates → build、conformance）合并阻塞；`conformance` 同时跑契约套件与 e2e |

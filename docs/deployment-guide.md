@@ -8,8 +8,12 @@
 flowchart TD
     A["push/PR → main"] --> B["job: lineage-gates<br/>go test ./tests/lineage/..."]
     B -->|needs| C["job: build<br/>go build ./... + go test ./..."]
-    B -->|needs| D["job: conformance<br/>postgres:15 service<br/>step Contract suites: go test ./tests/conformance/...<br/>step E2E: go test ./tests/e2e/..."]
+    B -->|needs| D["job: conformance<br/>PostgreSQL 15 至 18 矩阵<br/>step Contract suites: go test ./tests/conformance/...<br/>step E2E: go test ./tests/e2e/..."]
+    B -->|needs| F["job: race<br/>go test -race ./...（postgres:15）"]
+    B -->|needs| G["job: checks<br/>go vet + golangci-lint + govulncheck"]
     C --> E["合并阻塞"]
+    F --> E
+    G --> E
     D --> E
 ```
 
@@ -17,13 +21,16 @@ flowchart TD
 |---|---|---|
 | `lineage-gates` | 三项血缘门禁（版权头 / 零上游标注 / 中性提交信息） | Go `1.27.0` |
 | `build` | `go build ./...` + `go test ./...`（无库测试自动 skip） | Go `1.27.0`，`needs: lineage-gates` |
-| `conformance` | 两个步骤共用同一 PG：`Contract suites` 跑三组契约套件（grant 族 9 口 + session + keymgmt，6.0.0）；`E2E` 跑 `tests/e2e/` 真实库语义测试（直接列断言、000004 与 000007 回填等）。30 分钟超时 | `postgres:15` service 容器，`WICKET_PG_TEST_DATABASE_URL` 注入 |
+| `conformance` | 两个步骤共用同一 PG：`Contract suites` 跑三组契约套件（grant 族 9 口 + session + keymgmt，6.0.0）；`E2E` 跑 `tests/e2e/` 真实库语义测试（直接列断言、000004 与 000007 回填等）。30 分钟超时 | `postgres:15` 至 `postgres:18` 各跑一遍（service 容器），`WICKET_PG_TEST_DATABASE_URL` 注入 |
+| `race` | `go test -race ./...`，带数据库 | `postgres:15` service 容器，45 分钟超时 |
+| `checks` | `go vet`、`golangci-lint` v2.16.0、`govulncheck` v1.9.0 | Go `1.27.0` |
 
 设计要点：
 
 - **血缘门禁先跑并 gate 住一切**：授权问题应在任何构建工作之前失败（`build` 与 `conformance` 都 `needs: lineage-gates`）。
-- **契约套件与 e2e 用 service 容器**（`postgres:15`），不用 testcontainers；两者都在 `conformance` job 内跑，因此 `tests/e2e/` 下的库断言在 CI 中不会 skip。
+- **契约套件与 e2e 用 service 容器**，不用 testcontainers；两者都在 `conformance` job 内跑，因此 `tests/e2e/` 下的库断言在 CI 中不会 skip。
 - **CI 配置被静态断言**：`tests/e2e/ci_job_e2e_test.go` 用 yaml 解析 workflow 文件，校验 service 形态、环境变量注入、命令形态（`GOWORK=off`、无 `WithMay` 强制）等——**改 `ci.yml` 必须同步更新该测试**。
+- **发布门禁**：`release.yml` 在 tag 的提交上先调用整个 `ci.yml`，全部通过才创建 Release。
 - **安全红线**：CI 不消费事件提供的文本，`run:` 块全是固定命令，禁止把 `${{ github.event.* }}` 插进 `run:` 块（命令注入路径）。
 
 ## 二、本地等价验证（CI 实跑前提）
@@ -37,13 +44,13 @@ WICKET_PG_TEST_DATABASE_URL=... GOWORK=off go test ./tests/conformance/...  # = 
 WICKET_PG_TEST_DATABASE_URL=... GOWORK=off go test ./tests/e2e/...          # = conformance job：E2E 步骤
 ```
 
-无法本地跑契约套件与 e2e 时：push 后到 Actions 页确认三个 job 均绿再合并（sprint-status 中 epic-2 有对应 action item）。
+无法本地跑契约套件与 e2e 时：push 后到 Actions 页确认全部 job 均绿再合并（sprint-status 中 epic-2 有对应 action item）。
 
 ## 三、发布流程
 
 1. **功能与测试就绪**：全量回归绿（见上）；`git status` 干净；story 交付物齐全。
 2. **版本号同步**：打 tag 前确认 `README.md` 引用版本、`go.mod` 依赖（wicket 侧）与实际一致，`CHANGELOG.md` 已写好该版本条目（英文，功能中性），且条目日期等于实际打 tag 的日期（不一致先改日期并提交）。
-3. **CI 确认**（打 tag 前）：push 主干后 CI 三个 job（`lineage-gates` / `build` / `conformance`）均为 success，且该 run 的 head sha 等于要打 tag 的提交。未满足不得进入下一步。
+3. **CI 确认**（打 tag 前）：push 主干后 CI 全部 job（`lineage-gates` / `build` / `conformance` ×4 / `race` / `checks`）均为 success，且该 run 的 head sha 等于要打 tag 的提交。未满足不得进入下一步。
 4. **打 tag**（轻量 tag）：
 
 ```bash
@@ -110,7 +117,14 @@ NO_PROXY="*" HTTP_PROXY="" HTTPS_PROXY="" gh <command>
 
 1. 宿主 `GOWORK=off go get github.com/gonewx/wicket-pg@v0.5.0`（要求 wicket v0.15.0；宿主仍在 wicket v0.10.0 至 v0.12.0 时停留在 v0.4.0，仍在 wicket v0.8.0 时停留在 v0.3.0，仍在 wicket v0.1.x 时停留在 v0.1.3）；
 2. 启动序列中调用 `migrations.Up(ctx, pool)`（幂等）；
-3. 构造九个 store 注入 wicket（开启 wicket 的 PAR 特性时再加 `PushedAuthorizationRequestStore`；开启动态客户端注册或依赖它的特性时再加 `ClientRegistrationStore`，经 `ServerConfig.SetClientRegistrationStore` 注入，它同时实现 `storage.ClientOriginLookup` 并服务全部客户端读取，与 `SetClientStore` / `SetClients` / `SetClientsProvider` 互斥；全开共十一个。这两个 store 自 v0.3.0 起提供，开启 DCR 前须先预置既有客户端，见下文「开启 DCR 前预置既有客户端」），装配期调用各 store 的 `ConformsTo()` 分别与对应套件的 `SuiteVersion` 常量比对（`storagetest` / `sessiontest` / `keymgmttest`，当前均为 6.0.0；不要硬编码字面量）。注意该比对在同一构建内恒成立，不能发现不兼容的适配器，返回值的可信度来自本仓的交付纪律（见 `docs/api-contracts.md` 第五节）。
+3. 构造九个 store 注入 wicket（开启 wicket 的 PAR 特性时再加 `PushedAuthorizationRequestStore`；开启动态客户端注册或依赖它的特性时再加 `ClientRegistrationStore`，经 `ServerConfig.SetClientRegistrationStore` 注入，它同时实现 `storage.ClientOriginLookup` 并服务全部客户端读取，与 `SetClientStore` / `SetClients` / `SetClientsProvider` 互斥；全开共十一个。这两个 store 自 v0.3.0 起提供，开启 DCR 前须先预置既有客户端，见下文「开启 DCR 前预置既有客户端」），装配期调用各 store 的 `ConformsTo()` 分别与对应套件的 `SuiteVersion` 常量比对（`storagetest` / `sessiontest` / `keymgmttest`，当前均为 6.0.0；不要硬编码字面量）。比对不相等说明本适配器未在宿主所用的 wicket 套件版本上验证过（v0.5.0 及更早版本恒相等，见 `docs/api-contracts.md` 第五节）。
+
+已在跑 v0.5.0 的宿主升级到下一版本（待发布）：
+
+1. **先停掉所有 v0.5.0 写入方，再执行 `migrations.Up(ctx, pool)` 应用 000008**。它在一个事务内把授权码、刷新令牌、引用令牌、设备码、CIBA 请求五张表的 `handle` 改为 SHA-256 摘要。v0.5.0 按原文查找，与新版本互相读不到对方写的行。已签发的令牌继续有效。
+2. **大表在维护窗口内执行**，可先用 `RemoveExpired` 回收过期记录。
+3. **不可逆，执行前先备份**。回退到 v0.5.0 后，已有令牌的持有者须重新授权。
+4. **从 v0.1.x 来的宿主须先在 v0.5.0 上完成 6.4 的回填**：该步骤从库中读取句柄原文，000008 之后已无原文。
 
 已在跑 v0.4.x 的宿主升级到 v0.5.0：`GOWORK=off go get github.com/gonewx/wicket-pg@v0.5.0`，它会把宿主的 wicket 依赖抬到 v0.15.0（先读 wicket CHANGELOG 的 `[0.11.0]` 至 `[0.15.0]`；本仓没有面向 wicket v0.13.0 / v0.14.0 的发布）。步骤：
 
@@ -200,6 +214,8 @@ SELECT handle FROM device_codes        WHERE position('\u0000' in convert_from(d
 - **禁止用 `migrations.Down` 回退**：它会逆序回滚全部已应用迁移（含 `000001`），删除所有表和数据，不能用来单独撤销 000004。
 
 ### 6.4 v0.1.x 刷新令牌回填
+
+> 只能在 v0.5.0 及更早版本上执行，须在应用 000008 之前完成：000008 之后 `handle` 列是摘要，不能传给 `GetRefreshToken`。
 
 **为什么要回填**：wicket v0.1.x 签发刷新令牌时不设置 `CreationTime` 和 `Lifetime`，两者都是零值。本仓在写入和更新时按 `CreationTime + Lifetime` 推导 `expires_at`，这类令牌因此得到 `0001-01-01`。`RefreshTokenStore.RemoveExpired(ctx, cutoff)` 删除 `expires_at < cutoff` 的记录，所以升级后第一次调用就会删除全部未回填的旧刷新令牌，包括仍然有效的，持有者只能重新授权。wicket v0.8.0 核心会在某个旧令牌首次兑换成功时补记这两个字段，但从未被兑换过的令牌一直保持零值。授权码、引用（访问）令牌和设备码不受影响：wicket v0.1.x 签发它们时都带 `CreationTime` / `Lifetime`。
 

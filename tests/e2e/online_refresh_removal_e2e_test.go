@@ -27,7 +27,7 @@ func insertRawRefreshToken(t *testing.T, pool *pgxpool.Pool, handle, sessionID, 
 	}
 	if _, err := pool.Exec(t.Context(),
 		"INSERT INTO refresh_tokens (handle, client_id, session_id, expires_at, version, payload) VALUES ($1, 'client-a', $2, $3, 1, $4)",
-		handle, nullIfEmptyString(sessionID), fixedNow, container); err != nil {
+		storedHandle(handle), nullIfEmptyString(sessionID), fixedNow, container); err != nil {
 		t.Fatalf("insert raw refresh token %s: %v", handle, err)
 	}
 }

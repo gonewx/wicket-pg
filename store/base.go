@@ -29,15 +29,25 @@
 package store
 
 import (
+	"errors"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// verifiedSuiteVersion is the version of the wicket contract suites these
+// stores were verified against, reported by every ConformsTo. It is a
+// constant of this module rather than the suites' own, which would follow
+// whatever wicket release the host builds with and always agree with it.
+const verifiedSuiteVersion = "6.0.0"
+
+// errNilRecord is returned for a nil record before any statement is sent.
+var errNilRecord = errors.New("nil record")
+
 // baseStore carries the resources shared by every store type: the host-owned
 // connection pool, the injected logger, and the payload codec.
 type baseStore struct {
-	pool   *pgxpool.Pool
+	pool   retryingPool
 	logger *slog.Logger
 	codec  *payloadCodec
 }
@@ -49,7 +59,7 @@ func newBase(pool *pgxpool.Pool, logger *slog.Logger) baseStore {
 		logger = slog.Default()
 	}
 	return baseStore{
-		pool:   pool,
+		pool:   retryingPool{pool},
 		logger: logger,
 		codec:  &payloadCodec{},
 	}

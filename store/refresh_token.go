@@ -13,7 +13,6 @@ import (
 
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
-	"github.com/gonewx/wicket/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -43,6 +42,9 @@ func NewRefreshTokenStore(pool *pgxpool.Pool, logger *slog.Logger) *RefreshToken
 // locator columns (empty values as NULL).
 func (s *RefreshTokenStore) StoreRefreshToken(ctx context.Context, handle string, token *models.RefreshToken) (err error) {
 	defer s.logFailure("RefreshTokenStore.StoreRefreshToken", &err)
+	if token == nil {
+		return errNilRecord
+	}
 	enc := *token
 	enc.Version = 1
 	payload, err := s.codec.encode(&enc)
@@ -52,7 +54,7 @@ func (s *RefreshTokenStore) StoreRefreshToken(ctx context.Context, handle string
 	expiresAt := token.CreationTime.Add(time.Duration(token.Lifetime) * time.Second)
 	_, err = s.pool.Exec(ctx,
 		"INSERT INTO refresh_tokens (handle, client_id, session_id, expires_at, version, payload) VALUES ($1, $2, $3, $4, 1, $5)",
-		handle, nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId), expiresAt, payload)
+		storedKey(handle), nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId), expiresAt, payload)
 	if err != nil {
 		return mapDuplicateErr(err, storage.ErrDuplicateHandle)
 	}
@@ -67,12 +69,9 @@ func (s *RefreshTokenStore) StoreRefreshToken(ctx context.Context, handle string
 // (nil, nil).
 func (s *RefreshTokenStore) GetRefreshToken(ctx context.Context, handle string) (_ *models.RefreshToken, err error) {
 	defer s.logFailure("RefreshTokenStore.GetRefreshToken", &err)
-	if !storableText(handle) {
-		return nil, storage.ErrNotFound
-	}
 	var payload []byte
 	err = s.pool.QueryRow(ctx,
-		"SELECT payload FROM refresh_tokens WHERE handle = $1", handle).Scan(&payload)
+		"SELECT payload FROM refresh_tokens WHERE handle = $1", storedKey(handle)).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
@@ -94,6 +93,9 @@ func (s *RefreshTokenStore) GetRefreshToken(ctx context.Context, handle string) 
 // the caller object untouched.
 func (s *RefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle string, token *models.RefreshToken, expectedVersion int) (err error) {
 	defer s.logFailure("RefreshTokenStore.UpdateRefreshToken", &err)
+	if token == nil {
+		return errNilRecord
+	}
 	enc := *token
 	enc.Version = expectedVersion + 1
 	payload, err := s.codec.encode(&enc)
@@ -104,7 +106,7 @@ func (s *RefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle strin
 	tag, err := s.pool.Exec(ctx,
 		"UPDATE refresh_tokens SET version = version + 1, expires_at = $2, payload = $3, client_id = $5, session_id = $6 "+
 			"WHERE handle = $1 AND version = $4",
-		handle, expiresAt, payload, expectedVersion, nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId))
+		storedKey(handle), expiresAt, payload, expectedVersion, nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId))
 	if err != nil {
 		return fmt.Errorf("update refresh token: %w", err)
 	}
@@ -115,7 +117,7 @@ func (s *RefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle strin
 	}
 	var one int
 	err = s.pool.QueryRow(ctx,
-		"SELECT 1 FROM refresh_tokens WHERE handle = $1", handle).Scan(&one)
+		"SELECT 1 FROM refresh_tokens WHERE handle = $1", storedKey(handle)).Scan(&one)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return storage.ErrNotFound
@@ -130,7 +132,7 @@ func (s *RefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle strin
 func (s *RefreshTokenStore) RemoveRefreshToken(ctx context.Context, handle string) (err error) {
 	defer s.logFailure("RefreshTokenStore.RemoveRefreshToken", &err)
 	_, err = s.pool.Exec(ctx,
-		"DELETE FROM refresh_tokens WHERE handle = $1", handle)
+		"DELETE FROM refresh_tokens WHERE handle = $1", storedKey(handle))
 	if err != nil {
 		return fmt.Errorf("remove refresh token: %w", err)
 	}
@@ -204,7 +206,7 @@ func (s *RefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Conte
 		return 0, nil
 	}
 	n := 0
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			"SELECT handle, payload FROM refresh_tokens WHERE session_id = $1 FOR UPDATE", sessionId)
 		if err != nil {
@@ -270,5 +272,5 @@ func (s *RefreshTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time)
 
 // ConformsTo reports the suite version this adapter is verified against.
 func (s *RefreshTokenStore) ConformsTo() string {
-	return storagetest.SuiteVersion
+	return verifiedSuiteVersion
 }

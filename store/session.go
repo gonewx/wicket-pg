@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/gonewx/wicket/session"
-	"github.com/gonewx/wicket/session/sessiontest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -71,6 +70,9 @@ func (s *SessionStore) GetSession(ctx context.Context, sessionID string) (_ *ses
 // normalized to an empty array because the column is NOT NULL.
 func (s *SessionStore) CreateSession(ctx context.Context, rec *session.Record) (err error) {
 	defer s.logFailure("SessionStore.CreateSession", &err)
+	if rec == nil {
+		return errNilRecord
+	}
 	payload, err := s.codec.encode(rec)
 	if err != nil {
 		return fmt.Errorf("create session payload: %w", err)
@@ -99,6 +101,9 @@ func (s *SessionStore) CreateSession(ctx context.Context, rec *session.Record) (
 // session that is not present succeeds as a no-op.
 func (s *SessionStore) UpdateSession(ctx context.Context, rec *session.Record) (err error) {
 	defer s.logFailure("SessionStore.UpdateSession", &err)
+	if rec == nil {
+		return errNilRecord
+	}
 	payload, err := s.codec.encode(rec)
 	if err != nil {
 		return fmt.Errorf("update session payload: %w", err)
@@ -252,7 +257,7 @@ func (s *SessionStore) DeleteExpired(ctx context.Context, cutoff time.Time) (_ i
 
 // ConformsTo reports the suite version this adapter is verified against.
 func (s *SessionStore) ConformsTo() string {
-	return sessiontest.SuiteVersion
+	return verifiedSuiteVersion
 }
 
 // sessionColumns is the select list every session read shares with

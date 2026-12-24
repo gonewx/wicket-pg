@@ -12,7 +12,6 @@ import (
 
 	"github.com/gonewx/wicket/storage"
 	"github.com/gonewx/wicket/storage/models"
-	"github.com/gonewx/wicket/storage/storagetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -138,5 +137,5 @@ func (s *PushedAuthorizationRequestStore) RemoveExpired(ctx context.Context, cut
 
 // ConformsTo reports the suite version this adapter is verified against.
 func (s *PushedAuthorizationRequestStore) ConformsTo() string {
-	return storagetest.SuiteVersion
+	return verifiedSuiteVersion
 }
