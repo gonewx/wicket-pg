@@ -91,7 +91,7 @@ func assertRefreshTokenColumns(t *testing.T, pool *pgxpool.Pool, handle string, 
 	var version int
 	var expiresAt time.Time
 	err := pool.QueryRow(t.Context(),
-		"SELECT version, expires_at FROM refresh_tokens WHERE handle = $1", storedHandle(handle)).Scan(&version, &expiresAt)
+		"SELECT version, expires_at FROM refresh_tokens WHERE handle = $1", handle).Scan(&version, &expiresAt)
 	if err != nil {
 		t.Fatalf("query columns for %s: %v", handle, err)
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/gonewx/wicket/storage"
@@ -18,10 +19,9 @@ import (
 // storage.ReferenceTokenStore port. Records live in the reference_tokens
 // table with the model serialized into the payload column; expires_at is
 // derived at write time and reclaimed only by an explicit RemoveExpired
-// call. The client id and the session (the sid claim) are mirrored in the
-// client_id / session_id locator columns; batch revocation by subject/client
-// pair decodes the payloads of that client's rows, because the subject has
-// no real column.
+// call. The client id, the session (the sid claim) and the subject (the
+// first sub claim) are mirrored in the client_id / session_id / subject_id
+// columns, on which the batch removals match.
 type ReferenceTokenStore struct {
 	baseStore
 }
@@ -49,8 +49,8 @@ func (s *ReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle st
 	}
 	expiresAt := token.CreationTime.Add(time.Duration(token.Lifetime) * time.Second)
 	_, err = s.pool.Exec(ctx,
-		"INSERT INTO reference_tokens (handle, client_id, session_id, expires_at, payload) VALUES ($1, $2, $3, $4, $5)",
-		storedKey(handle), nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId()), expiresAt, payload)
+		"INSERT INTO reference_tokens (handle, client_id, session_id, subject_id, expires_at, payload) VALUES ($1, $2, $3, $4, $5, $6)",
+		handle, nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId()), nullIfEmpty(token.GrantSubjectId()), expiresAt, payload)
 	if err != nil {
 		return mapDuplicateErr(err, storage.ErrDuplicateHandle)
 	}
@@ -64,9 +64,12 @@ func (s *ReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle st
 // (nil, nil).
 func (s *ReferenceTokenStore) GetReferenceToken(ctx context.Context, handle string) (_ *models.Token, err error) {
 	defer s.logFailure("ReferenceTokenStore.GetReferenceToken", &err)
+	if !storableText(handle) {
+		return nil, storage.ErrNotFound
+	}
 	var payload []byte
 	err = s.pool.QueryRow(ctx,
-		"SELECT payload FROM reference_tokens WHERE handle = $1", storedKey(handle)).Scan(&payload)
+		"SELECT payload FROM reference_tokens WHERE handle = $1", handle).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
@@ -83,7 +86,7 @@ func (s *ReferenceTokenStore) GetReferenceToken(ctx context.Context, handle stri
 func (s *ReferenceTokenStore) RemoveReferenceToken(ctx context.Context, handle string) (err error) {
 	defer s.logFailure("ReferenceTokenStore.RemoveReferenceToken", &err)
 	_, err = s.pool.Exec(ctx,
-		"DELETE FROM reference_tokens WHERE handle = $1", storedKey(handle))
+		"DELETE FROM reference_tokens WHERE handle = $1", handle)
 	if err != nil {
 		return fmt.Errorf("remove reference token: %w", err)
 	}
@@ -91,54 +94,25 @@ func (s *ReferenceTokenStore) RemoveReferenceToken(ctx context.Context, handle s
 	return nil
 }
 
-// RemoveReferenceTokens revokes every token whose derived subject and
-// client id match the pair. The client_id locator column (NULL for a token
-// without a client) selects the client's rows, so records of other clients
-// are neither read nor able to fail the revocation. The table carries no
-// subject column, so the subject is matched by decoding those rows in Go;
-// matched handles are then deleted in a single statement. An empty match
-// set deletes nothing and succeeds.
+// RemoveReferenceTokens revokes every token whose GrantSubjectId() and
+// ClientId match the pair, in one DELETE on the subject_id and client_id
+// columns; no payload is read. Unlike the scoped removals, an empty argument
+// selects the tokens without that value, whose column is NULL. A pair that
+// matches nothing succeeds.
 func (s *ReferenceTokenStore) RemoveReferenceTokens(ctx context.Context, subjectId, clientId string) (err error) {
 	defer s.logFailure("ReferenceTokenStore.RemoveReferenceTokens", &err)
-	where, args := "client_id IS NULL", []any(nil)
-	if clientId != "" {
-		where, args = "client_id = $1", []any{clientId}
-	}
-	rows, err := s.pool.Query(ctx,
-		"SELECT handle, payload FROM reference_tokens WHERE "+where, args...)
-	if err != nil {
-		return fmt.Errorf("query reference tokens for revocation: %w", err)
-	}
-	defer rows.Close()
-
-	var handles []string
-	for rows.Next() {
-		var handle string
-		var payload []byte
-		if err := rows.Scan(&handle, &payload); err != nil {
-			return fmt.Errorf("scan reference token row: %w", err)
+	var conditions []string
+	var args []any
+	for _, c := range []struct{ column, value string }{{"subject_id", subjectId}, {"client_id", clientId}} {
+		if c.value == "" {
+			conditions = append(conditions, c.column+" IS NULL")
+			continue
 		}
-		token := new(models.Token)
-		if err := s.codec.decode(payload, token); err != nil {
-			return fmt.Errorf("decode reference token payload: %w", err)
-		}
-		if token.SubjectId() == subjectId && token.ClientId == clientId {
-			handles = append(handles, handle)
-		}
+		args = append(args, c.value)
+		conditions = append(conditions, fmt.Sprintf("%s = $%d", c.column, len(args)))
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate reference tokens for revocation: %w", err)
-	}
-	if len(handles) == 0 {
-		return nil
-	}
-	_, err = s.pool.Exec(ctx,
-		"DELETE FROM reference_tokens WHERE handle = ANY($1)", handles)
-	if err != nil {
-		return fmt.Errorf("revoke reference tokens: %w", err)
-	}
-	s.logger.Debug("reference tokens revoked", "count", len(handles))
-	return nil
+	_, err = s.deleteCounted(ctx, "reference_tokens", strings.Join(conditions, " AND "), args...)
+	return err
 }
 
 // RemoveReferenceTokensByClient deletes every reference token whose ClientId
@@ -181,6 +155,19 @@ func (s *ReferenceTokenStore) RemoveReferenceTokensBySession(ctx context.Context
 	n := int(tag.RowsAffected())
 	s.logger.Debug("reference tokens removed by session", "session_prefix", handlePrefix(sessionId), "count", n)
 	return n, nil
+}
+
+// RemoveReferenceTokensBySubject deletes every reference token whose subject
+// (Token.GrantSubjectId(), the first sub claim) equals subjectId, for every client, in one DELETE on the
+// subject_id column and returns how many rows were removed. Zero matches
+// return (0, nil). An empty subjectId returns (0, nil) without issuing SQL,
+// so records without a subject are never selected.
+func (s *ReferenceTokenStore) RemoveReferenceTokensBySubject(ctx context.Context, subjectId string) (_ int, err error) {
+	defer s.logFailure("ReferenceTokenStore.RemoveReferenceTokensBySubject", &err)
+	if subjectId == "" {
+		return 0, nil
+	}
+	return s.deleteBySubject(ctx, "reference_tokens", subjectId)
 }
 
 // RemoveExpired deletes tokens whose derived expiry precedes cutoff,

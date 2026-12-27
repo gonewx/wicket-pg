@@ -144,6 +144,19 @@ func (s *UserConsentStore) RemoveUserConsentsByClient(ctx context.Context, clien
 	return n, nil
 }
 
+// RemoveUserConsentsBySubject deletes every consent whose subject
+// (Consent.SubjectId) equals subjectId, for every client, in one DELETE on the
+// subject_id column and returns how many rows were removed. Zero matches
+// return (0, nil). An empty subjectId returns (0, nil) without issuing SQL,
+// so records without a subject are never selected.
+func (s *UserConsentStore) RemoveUserConsentsBySubject(ctx context.Context, subjectId string) (_ int, err error) {
+	defer s.logFailure("UserConsentStore.RemoveUserConsentsBySubject", &err)
+	if subjectId == "" {
+		return 0, nil
+	}
+	return s.deleteBySubject(ctx, "user_consents", subjectId)
+}
+
 // RemoveExpired deletes consents whose stored expiry precedes cutoff,
 // strictly (a record with expires_at == cutoff is kept), and returns how
 // many were removed. Records with NULL expires_at (never expiring) are left

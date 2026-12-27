@@ -179,7 +179,7 @@ func assertBackchannelExpiresAt(t *testing.T, pool *pgxpool.Pool, requestID stri
 	t.Helper()
 	var got time.Time
 	err := pool.QueryRow(t.Context(),
-		"SELECT expires_at FROM backchannel_auth_requests WHERE handle = $1", storedHandle(requestID)).Scan(&got)
+		"SELECT expires_at FROM backchannel_auth_requests WHERE handle = $1", requestID).Scan(&got)
 	if err != nil {
 		t.Fatalf("query expires_at for %s: %v", requestID, err)
 	}
@@ -194,7 +194,7 @@ func assertBackchannelExpiresAtNull(t *testing.T, pool *pgxpool.Pool, requestID 
 	t.Helper()
 	var got *time.Time
 	err := pool.QueryRow(t.Context(),
-		"SELECT expires_at FROM backchannel_auth_requests WHERE handle = $1", storedHandle(requestID)).Scan(&got)
+		"SELECT expires_at FROM backchannel_auth_requests WHERE handle = $1", requestID).Scan(&got)
 	if err != nil {
 		t.Fatalf("query expires_at for %s: %v", requestID, err)
 	}

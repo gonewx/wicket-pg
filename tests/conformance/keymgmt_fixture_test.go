@@ -25,9 +25,8 @@ import (
 // ConformsToCredential) are implementable, so the fixture enables them with
 // WithMay(true) (AC-11).
 
-// TestKeyRecordStoreSuite runs the key record conformance suite (16 MUST
-// cases plus the 2 MAY cases, enabled via WithMay) against the pgx-backed
-// adapter on a real PostgreSQL server. The suite is skipped when
+// TestKeyRecordStoreSuite runs the key record conformance suite
+// against the pgx-backed adapter on a real PostgreSQL server. The suite is skipped when
 // WICKET_PG_TEST_DATABASE_URL is unset.
 func TestKeyRecordStoreSuite(t *testing.T) {
 	keymgmttest.RunRecordStoreSuite(t,

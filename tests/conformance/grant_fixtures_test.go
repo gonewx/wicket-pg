@@ -32,13 +32,11 @@ import (
 // Each factory is independent: no schema name, pool, or constructor state is
 // shared between the nine entries (AC-3, AD-9).
 //
-// The MUST/MAY case counts in the comments below are those of storagetest
-// SuiteVersion 6.0.0 (wicket v0.15.0); re-count them on every suite bump.
+// Every suite runs its MUST cases and, through WithMay, its MAY cases.
 
-// TestAuthorizationCodeStoreSuite runs the authorization code conformance
-// suite (17 MUST cases plus the MAY credential case, enabled via WithMay)
-// against the pgx-backed adapter on a real PostgreSQL server. The suite is
-// skipped when WICKET_PG_TEST_DATABASE_URL is unset.
+// TestAuthorizationCodeStoreSuite runs the authorization code conformance suite
+// on a real PostgreSQL server. It is skipped when
+// WICKET_PG_TEST_DATABASE_URL is unset.
 func TestAuthorizationCodeStoreSuite(t *testing.T) {
 	storagetest.RunAuthorizationCodeStoreSuite(t,
 		NewStore(t, func(pool *pgxpool.Pool, logger *slog.Logger) storage.AuthorizationCodeStore {
@@ -47,10 +45,8 @@ func TestAuthorizationCodeStoreSuite(t *testing.T) {
 		storagetest.WithMay(true))
 }
 
-// TestRefreshTokenStoreSuite runs the refresh token conformance suite (20
-// MUST cases plus the 3 MAY cases — rotation replay defense, the lifetime
-// update round trip and the credential — enabled via WithMay) against the
-// pgx-backed adapter on a real PostgreSQL server. The suite is skipped when
+// TestRefreshTokenStoreSuite runs the refresh token conformance suite
+// on a real PostgreSQL server. It is skipped when
 // WICKET_PG_TEST_DATABASE_URL is unset.
 func TestRefreshTokenStoreSuite(t *testing.T) {
 	storagetest.RunRefreshTokenStoreSuite(t,
@@ -61,9 +57,8 @@ func TestRefreshTokenStoreSuite(t *testing.T) {
 }
 
 // TestReferenceTokenStoreSuite runs the reference token conformance suite
-// (14 MUST cases plus the MAY credential case, enabled via WithMay) against
-// the pgx-backed adapter on a real PostgreSQL server. The suite is skipped
-// when WICKET_PG_TEST_DATABASE_URL is unset.
+// on a real PostgreSQL server. It is skipped when
+// WICKET_PG_TEST_DATABASE_URL is unset.
 func TestReferenceTokenStoreSuite(t *testing.T) {
 	storagetest.RunReferenceTokenStoreSuite(t,
 		NewStore(t, func(pool *pgxpool.Pool, logger *slog.Logger) storage.ReferenceTokenStore {
@@ -72,10 +67,8 @@ func TestReferenceTokenStoreSuite(t *testing.T) {
 		storagetest.WithMay(true))
 }
 
-// TestUserConsentStoreSuite runs the user consent conformance suite (13 MUST
-// cases plus the 2 MAY cases — the scopes and times round trip and the
-// credential — enabled via WithMay) against the
-// pgx-backed adapter on a real PostgreSQL server. The suite is skipped when
+// TestUserConsentStoreSuite runs the user consent conformance suite
+// on a real PostgreSQL server. It is skipped when
 // WICKET_PG_TEST_DATABASE_URL is unset.
 func TestUserConsentStoreSuite(t *testing.T) {
 	storagetest.RunUserConsentStoreSuite(t,
@@ -86,9 +79,7 @@ func TestUserConsentStoreSuite(t *testing.T) {
 }
 
 // TestPersistedGrantStoreSuite runs the persisted grant conformance suite
-// (15 MUST cases plus the 2 MAY cases — the combined filter and the
-// credential — enabled via WithMay) against the pgx-backed adapter on a
-// real PostgreSQL server. The suite is skipped when
+// on a real PostgreSQL server. It is skipped when
 // WICKET_PG_TEST_DATABASE_URL is unset.
 func TestPersistedGrantStoreSuite(t *testing.T) {
 	storagetest.RunPersistedGrantStoreSuite(t,
@@ -98,10 +89,9 @@ func TestPersistedGrantStoreSuite(t *testing.T) {
 		storagetest.WithMay(true))
 }
 
-// TestDeviceFlowStoreSuite runs the device flow conformance suite (17 MUST
-// cases plus the 2 MAY cases — the update read-back and the credential —
-// enabled via WithMay) against the pgx-backed adapter on a real PostgreSQL
-// server. The suite is skipped when WICKET_PG_TEST_DATABASE_URL is unset.
+// TestDeviceFlowStoreSuite runs the device flow conformance suite
+// on a real PostgreSQL server. It is skipped when
+// WICKET_PG_TEST_DATABASE_URL is unset.
 func TestDeviceFlowStoreSuite(t *testing.T) {
 	storagetest.RunDeviceFlowStoreSuite(t,
 		NewStore(t, func(pool *pgxpool.Pool, logger *slog.Logger) storage.DeviceFlowStore {
@@ -110,10 +100,8 @@ func TestDeviceFlowStoreSuite(t *testing.T) {
 		storagetest.WithMay(true))
 }
 
-// TestBackchannelAuthenticationRequestStoreSuite runs the backchannel
-// authentication request conformance suite (12 MUST cases plus the MAY
-// credential case, enabled via WithMay) against the pgx-backed adapter on a
-// real PostgreSQL server. The suite is skipped when
+// TestBackchannelAuthenticationRequestStoreSuite runs the backchannel authentication request conformance suite
+// on a real PostgreSQL server. It is skipped when
 // WICKET_PG_TEST_DATABASE_URL is unset.
 func TestBackchannelAuthenticationRequestStoreSuite(t *testing.T) {
 	storagetest.RunBackchannelAuthenticationRequestStoreSuite(t,
@@ -123,11 +111,9 @@ func TestBackchannelAuthenticationRequestStoreSuite(t *testing.T) {
 		storagetest.WithMay(true))
 }
 
-// TestPushedAuthorizationRequestStoreSuite runs the pushed authorization
-// request conformance suite (15 MUST cases plus the 2 MAY cases
-// ReturnedCopyIsolated and ConformsToCredential, enabled via WithMay)
-// against the pgx-backed adapter on a real PostgreSQL server. The suite is
-// skipped when WICKET_PG_TEST_DATABASE_URL is unset.
+// TestPushedAuthorizationRequestStoreSuite runs the pushed authorization request conformance suite
+// on a real PostgreSQL server. It is skipped when
+// WICKET_PG_TEST_DATABASE_URL is unset.
 func TestPushedAuthorizationRequestStoreSuite(t *testing.T) {
 	storagetest.RunPushedAuthorizationRequestStoreSuite(t,
 		NewStore(t, func(pool *pgxpool.Pool, logger *slog.Logger) storage.PushedAuthorizationRequestStore {
@@ -136,12 +122,9 @@ func TestPushedAuthorizationRequestStoreSuite(t *testing.T) {
 		storagetest.WithMay(true))
 }
 
-// TestClientRegistrationStoreSuite runs the client registration conformance
-// suite (15 MUST cases, the origin lookup among them, plus the 2 MAY cases
-// ReturnedRecordIsolated and ConformsToCredential, enabled via WithMay)
-// against the pgx-backed adapter on a real PostgreSQL server. The same store
-// value serves storage.ClientOriginLookup, which the suite asserts. The
-// suite is skipped when WICKET_PG_TEST_DATABASE_URL is unset.
+// TestClientRegistrationStoreSuite runs the client registration conformance suite
+// on a real PostgreSQL server. It is skipped when
+// WICKET_PG_TEST_DATABASE_URL is unset.
 func TestClientRegistrationStoreSuite(t *testing.T) {
 	storagetest.RunClientRegistrationStoreSuite(t,
 		NewStore(t, func(pool *pgxpool.Pool, logger *slog.Logger) storage.ClientRegistrationStore {

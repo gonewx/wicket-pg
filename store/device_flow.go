@@ -55,8 +55,8 @@ func (s *DeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, deviceCo
 	}
 	expiresAt := data.CreationTime.Add(time.Duration(data.Lifetime) * time.Second)
 	_, err = s.pool.Exec(ctx,
-		"INSERT INTO device_codes (handle, user_code, session_id, version, expires_at, payload) VALUES ($1, $2, $3, 1, $4, $5)",
-		storedKey(deviceCode), userCode, nullIfEmpty(data.SessionId), expiresAt, payload)
+		"INSERT INTO device_codes (handle, user_code, session_id, subject_id, client_id, version, expires_at, payload) VALUES ($1, $2, $3, $4, $5, 1, $6, $7)",
+		deviceCode, userCode, nullIfEmpty(data.SessionId), nullIfEmpty(data.SubjectId()), nullIfEmpty(data.ClientId), expiresAt, payload)
 	if err != nil {
 		return mapDuplicateErr(err, storage.ErrDuplicateHandle)
 	}
@@ -70,8 +70,11 @@ func (s *DeviceFlowStore) StoreDeviceAuthorization(ctx context.Context, deviceCo
 // result is never (nil, nil).
 func (s *DeviceFlowStore) FindByDeviceCode(ctx context.Context, deviceCode string) (_ *models.DeviceCode, err error) {
 	defer s.logFailure("DeviceFlowStore.FindByDeviceCode", &err)
+	if !storableText(deviceCode) {
+		return nil, storage.ErrNotFound
+	}
 	data, err := s.scanRecord(s.pool.QueryRow(ctx,
-		"SELECT version, payload FROM device_codes WHERE handle = $1", storedKey(deviceCode)))
+		"SELECT version, payload FROM device_codes WHERE handle = $1", deviceCode))
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
@@ -99,8 +102,8 @@ func (s *DeviceFlowStore) FindByUserCode(ctx context.Context, userCode string) (
 // UpdateByUserCode replaces the record under user code only when the
 // stored version equals expectedVersion, in one conditional UPDATE that
 // also bumps the version column and refreshes the payload, the derived
-// expires_at and the session_id locator column (the approval writes the
-// session here, so the column must follow it). On success the new version
+// expires_at and the session_id, subject_id and client_id locator columns
+// (the approval writes session and subject here, so they must follow it). On success the new version
 // expectedVersion+1 is written back to data.Version. Zero matched rows are
 // told apart by a follow-up existence check: a missing user code fails with
 // storage.ErrNotFound and creates nothing, a version mismatch fails with
@@ -118,9 +121,9 @@ func (s *DeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string,
 	}
 	expiresAt := data.CreationTime.Add(time.Duration(data.Lifetime) * time.Second)
 	tag, err := s.pool.Exec(ctx,
-		"UPDATE device_codes SET version = version + 1, payload = $2, expires_at = $3, session_id = $4 "+
+		"UPDATE device_codes SET version = version + 1, payload = $2, expires_at = $3, session_id = $4, subject_id = $6, client_id = $7 "+
 			"WHERE user_code = $1 AND version = $5",
-		userCode, payload, expiresAt, nullIfEmpty(data.SessionId), expectedVersion)
+		userCode, payload, expiresAt, nullIfEmpty(data.SessionId), expectedVersion, nullIfEmpty(data.SubjectId()), nullIfEmpty(data.ClientId))
 	if err != nil {
 		return fmt.Errorf("update device authorization: %w", err)
 	}
@@ -148,8 +151,11 @@ func (s *DeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string,
 // fail with (nil, storage.ErrNotFound). Expiry is not judged.
 func (s *DeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode string) (_ *models.DeviceCode, err error) {
 	defer s.logFailure("DeviceFlowStore.TakeByDeviceCode", &err)
+	if !storableText(deviceCode) {
+		return nil, storage.ErrNotFound
+	}
 	data, err := s.scanRecord(s.pool.QueryRow(ctx,
-		"DELETE FROM device_codes WHERE handle = $1 RETURNING version, payload", storedKey(deviceCode)))
+		"DELETE FROM device_codes WHERE handle = $1 RETURNING version, payload", deviceCode))
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
@@ -163,7 +169,7 @@ func (s *DeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode strin
 func (s *DeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCode string) (err error) {
 	defer s.logFailure("DeviceFlowStore.RemoveByDeviceCode", &err)
 	_, err = s.pool.Exec(ctx,
-		"DELETE FROM device_codes WHERE handle = $1", storedKey(deviceCode))
+		"DELETE FROM device_codes WHERE handle = $1", deviceCode)
 	if err != nil {
 		return fmt.Errorf("remove device authorization: %w", err)
 	}
@@ -191,6 +197,30 @@ func (s *DeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, sessio
 	n := int(tag.RowsAffected())
 	s.logger.Debug("device codes removed by session", "session_prefix", handlePrefix(sessionId), "count", n)
 	return n, nil
+}
+
+// RemoveDeviceCodesBySubject deletes every device flow record whose subject
+// (DeviceCode.SubjectId()) equals subjectId, for every client, in one DELETE on the
+// subject_id column and returns how many rows were removed. Zero matches
+// return (0, nil). An empty subjectId returns (0, nil) without issuing SQL,
+// so records without a subject are never selected.
+func (s *DeviceFlowStore) RemoveDeviceCodesBySubject(ctx context.Context, subjectId string) (_ int, err error) {
+	defer s.logFailure("DeviceFlowStore.RemoveDeviceCodesBySubject", &err)
+	if subjectId == "" {
+		return 0, nil
+	}
+	return s.deleteBySubject(ctx, "device_codes", subjectId)
+}
+
+// RemoveDeviceCodesBySubjectAndClient is RemoveDeviceCodesBySubject
+// limited to the records whose client_id equals clientId. If either argument
+// is empty, it returns (0, nil) without issuing SQL.
+func (s *DeviceFlowStore) RemoveDeviceCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (_ int, err error) {
+	defer s.logFailure("DeviceFlowStore.RemoveDeviceCodesBySubjectAndClient", &err)
+	if subjectId == "" || clientId == "" {
+		return 0, nil
+	}
+	return s.deleteBySubjectAndClient(ctx, "device_codes", subjectId, clientId)
 }
 
 // RemoveExpired deletes records whose derived expiry precedes cutoff,

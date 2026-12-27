@@ -24,6 +24,30 @@ import (
 // expires_at is derived at
 // write time from the model's ExpirationTime — a zero value is stored as
 // NULL so the record never expires — and reclaimed only by an explicit
+// RemoveBackchannelAuthenticationRequestsBySubject deletes every CIBA request whose subject
+// (GrantSubjectId(), not the SubjectId field) equals subjectId, for every client, in one DELETE on the
+// subject_id column and returns how many rows were removed. Zero matches
+// return (0, nil). An empty subjectId returns (0, nil) without issuing SQL,
+// so records without a subject are never selected.
+func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequestsBySubject(ctx context.Context, subjectId string) (_ int, err error) {
+	defer s.logFailure("BackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequestsBySubject", &err)
+	if subjectId == "" {
+		return 0, nil
+	}
+	return s.deleteBySubject(ctx, "backchannel_auth_requests", subjectId)
+}
+
+// RemoveBackchannelAuthenticationRequestsBySubjectAndClient is RemoveBackchannelAuthenticationRequestsBySubject
+// limited to the records whose client_id equals clientId. If either argument
+// is empty, it returns (0, nil) without issuing SQL.
+func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx context.Context, subjectId, clientId string) (_ int, err error) {
+	defer s.logFailure("BackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequestsBySubjectAndClient", &err)
+	if subjectId == "" || clientId == "" {
+		return 0, nil
+	}
+	return s.deleteBySubjectAndClient(ctx, "backchannel_auth_requests", subjectId, clientId)
+}
+
 // RemoveExpired call.
 type BackchannelAuthenticationRequestStore struct {
 	baseStore
@@ -51,16 +75,13 @@ func (s *BackchannelAuthenticationRequestStore) StoreBackchannelAuthenticationRe
 	}
 	enc := *data
 	enc.Version = 1
-	if enc.RequestId == requestID {
-		enc.RequestId = storedKey(requestID)
-	}
 	payload, err := s.codec.encode(&enc)
 	if err != nil {
 		return fmt.Errorf("store backchannel authentication request payload: %w", err)
 	}
 	_, err = s.pool.Exec(ctx,
-		"INSERT INTO backchannel_auth_requests (handle, version, expires_at, payload) VALUES ($1, 1, $2, $3)",
-		storedKey(requestID), expiresAtPtr(data.ExpirationTime), payload)
+		"INSERT INTO backchannel_auth_requests (handle, version, subject_id, client_id, expires_at, payload) VALUES ($1, 1, $2, $3, $4, $5)",
+		requestID, nullIfEmpty(data.GrantSubjectId()), nullIfEmpty(data.ClientId), expiresAtPtr(data.ExpirationTime), payload)
 	if err != nil {
 		return mapDuplicateErr(err, storage.ErrDuplicateHandle)
 	}
@@ -74,19 +95,19 @@ func (s *BackchannelAuthenticationRequestStore) StoreBackchannelAuthenticationRe
 // storage.ErrNotFound and a nil record; the result is never (nil, nil).
 func (s *BackchannelAuthenticationRequestStore) FindBackchannelAuthenticationRequest(ctx context.Context, requestID string) (_ *models.BackchannelAuthenticationRequest, err error) {
 	defer s.logFailure("BackchannelAuthenticationRequestStore.FindBackchannelAuthenticationRequest", &err)
+	if !storableText(requestID) {
+		return nil, storage.ErrNotFound
+	}
 	var version int
 	var payload []byte
 	err = s.pool.QueryRow(ctx,
-		"SELECT version, payload FROM backchannel_auth_requests WHERE handle = $1", storedKey(requestID)).Scan(&version, &payload)
+		"SELECT version, payload FROM backchannel_auth_requests WHERE handle = $1", requestID).Scan(&version, &payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
 	data := new(models.BackchannelAuthenticationRequest)
 	if err := s.codec.decode(payload, data); err != nil {
 		return nil, fmt.Errorf("decode backchannel authentication request payload: %w", err)
-	}
-	if data.RequestId == storedKey(requestID) {
-		data.RequestId = requestID
 	}
 	// The version column is authoritative; rows written before migration
 	// 000007 carry no Version in their payload.
@@ -98,7 +119,8 @@ func (s *BackchannelAuthenticationRequestStore) FindBackchannelAuthenticationReq
 // UpdateBackchannelAuthenticationRequest replaces the record under the
 // request id only when the stored version equals expectedVersion, in one
 // conditional UPDATE that also bumps the version column and refreshes the
-// payload and the derived expires_at. On success the new version
+// payload, the derived expires_at and the subject_id and client_id columns
+// (a host may name or change the user when it approves). On success the new version
 // expectedVersion+1 is written back to data.Version. Zero matched rows are
 // told apart by a follow-up existence check: a missing request id fails
 // with storage.ErrNotFound and creates nothing, a version mismatch fails
@@ -110,17 +132,15 @@ func (s *BackchannelAuthenticationRequestStore) UpdateBackchannelAuthenticationR
 	}
 	enc := *data
 	enc.Version = expectedVersion + 1
-	if enc.RequestId == requestID {
-		enc.RequestId = storedKey(requestID)
-	}
 	payload, err := s.codec.encode(&enc)
 	if err != nil {
 		return fmt.Errorf("update backchannel authentication request payload: %w", err)
 	}
 	tag, err := s.pool.Exec(ctx,
-		"UPDATE backchannel_auth_requests SET version = version + 1, payload = $2, expires_at = $3 "+
+		"UPDATE backchannel_auth_requests SET version = version + 1, payload = $2, expires_at = $3, subject_id = $5, client_id = $6 "+
 			"WHERE handle = $1 AND version = $4",
-		storedKey(requestID), payload, expiresAtPtr(data.ExpirationTime), expectedVersion)
+		requestID, payload, expiresAtPtr(data.ExpirationTime), expectedVersion,
+		nullIfEmpty(data.GrantSubjectId()), nullIfEmpty(data.ClientId))
 	if err != nil {
 		return fmt.Errorf("update backchannel authentication request: %w", err)
 	}
@@ -131,7 +151,7 @@ func (s *BackchannelAuthenticationRequestStore) UpdateBackchannelAuthenticationR
 	}
 	var one int
 	err = s.pool.QueryRow(ctx,
-		"SELECT 1 FROM backchannel_auth_requests WHERE handle = $1", storedKey(requestID)).Scan(&one)
+		"SELECT 1 FROM backchannel_auth_requests WHERE handle = $1", requestID).Scan(&one)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return storage.ErrNotFound
@@ -146,7 +166,7 @@ func (s *BackchannelAuthenticationRequestStore) UpdateBackchannelAuthenticationR
 func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequest(ctx context.Context, requestID string) (err error) {
 	defer s.logFailure("BackchannelAuthenticationRequestStore.RemoveBackchannelAuthenticationRequest", &err)
 	_, err = s.pool.Exec(ctx,
-		"DELETE FROM backchannel_auth_requests WHERE handle = $1", storedKey(requestID))
+		"DELETE FROM backchannel_auth_requests WHERE handle = $1", requestID)
 	if err != nil {
 		return fmt.Errorf("remove backchannel authentication request: %w", err)
 	}

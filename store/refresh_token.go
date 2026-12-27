@@ -53,8 +53,11 @@ func (s *RefreshTokenStore) StoreRefreshToken(ctx context.Context, handle string
 	}
 	expiresAt := token.CreationTime.Add(time.Duration(token.Lifetime) * time.Second)
 	_, err = s.pool.Exec(ctx,
-		"INSERT INTO refresh_tokens (handle, client_id, session_id, expires_at, version, payload) VALUES ($1, $2, $3, $4, 1, $5)",
-		storedKey(handle), nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId), expiresAt, payload)
+		// The lock is taken before the row is written and held until commit.
+		"WITH subject_lock AS MATERIALIZED (SELECT pg_advisory_xact_lock_shared("+fmt.Sprintf(refreshSubjectLock, 6)+")) "+
+			"INSERT INTO refresh_tokens (handle, client_id, session_id, expires_at, version, payload, subject_id) "+
+			"SELECT $1::text, $2::text, $3::text, $4::timestamptz, 1, $5::jsonb, $6::text FROM subject_lock",
+		handle, nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId), expiresAt, payload, nullIfEmpty(token.SubjectId()))
 	if err != nil {
 		return mapDuplicateErr(err, storage.ErrDuplicateHandle)
 	}
@@ -69,9 +72,12 @@ func (s *RefreshTokenStore) StoreRefreshToken(ctx context.Context, handle string
 // (nil, nil).
 func (s *RefreshTokenStore) GetRefreshToken(ctx context.Context, handle string) (_ *models.RefreshToken, err error) {
 	defer s.logFailure("RefreshTokenStore.GetRefreshToken", &err)
+	if !storableText(handle) {
+		return nil, storage.ErrNotFound
+	}
 	var payload []byte
 	err = s.pool.QueryRow(ctx,
-		"SELECT payload FROM refresh_tokens WHERE handle = $1", storedKey(handle)).Scan(&payload)
+		"SELECT payload FROM refresh_tokens WHERE handle = $1", handle).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
@@ -104,9 +110,10 @@ func (s *RefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle strin
 	}
 	expiresAt := token.CreationTime.Add(time.Duration(token.Lifetime) * time.Second)
 	tag, err := s.pool.Exec(ctx,
-		"UPDATE refresh_tokens SET version = version + 1, expires_at = $2, payload = $3, client_id = $5, session_id = $6 "+
+		"UPDATE refresh_tokens SET version = version + 1, expires_at = $2, payload = $3, client_id = $5, session_id = $6, subject_id = $7 "+
 			"WHERE handle = $1 AND version = $4",
-		storedKey(handle), expiresAt, payload, expectedVersion, nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId))
+		handle, expiresAt, payload, expectedVersion, nullIfEmpty(token.ClientId), nullIfEmpty(token.SessionId),
+		nullIfEmpty(token.SubjectId()))
 	if err != nil {
 		return fmt.Errorf("update refresh token: %w", err)
 	}
@@ -117,7 +124,7 @@ func (s *RefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle strin
 	}
 	var one int
 	err = s.pool.QueryRow(ctx,
-		"SELECT 1 FROM refresh_tokens WHERE handle = $1", storedKey(handle)).Scan(&one)
+		"SELECT 1 FROM refresh_tokens WHERE handle = $1", handle).Scan(&one)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return storage.ErrNotFound
@@ -132,7 +139,7 @@ func (s *RefreshTokenStore) UpdateRefreshToken(ctx context.Context, handle strin
 func (s *RefreshTokenStore) RemoveRefreshToken(ctx context.Context, handle string) (err error) {
 	defer s.logFailure("RefreshTokenStore.RemoveRefreshToken", &err)
 	_, err = s.pool.Exec(ctx,
-		"DELETE FROM refresh_tokens WHERE handle = $1", storedKey(handle))
+		"DELETE FROM refresh_tokens WHERE handle = $1", handle)
 	if err != nil {
 		return fmt.Errorf("remove refresh token: %w", err)
 	}
@@ -255,6 +262,56 @@ func (s *RefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Conte
 // token as offline. It is spelled out here, matching the port contract,
 // rather than imported from the core module's root package.
 const offlineAccessScope = "offline_access"
+
+// RemoveRefreshTokensBySubject deletes every refresh token whose SubjectId()
+// equals subjectId, for every client, and returns how many were removed,
+// expired and consumed ones included. Zero matches return (0, nil). An empty
+// subjectId returns (0, nil) without issuing SQL.
+//
+// It takes the lock of the subject that StoreRefreshToken shares, so it
+// waits for inserts in progress and removes those tokens too. A successor
+// stored after it finds the rotated token gone when it is updated.
+func (s *RefreshTokenStore) RemoveRefreshTokensBySubject(ctx context.Context, subjectId string) (_ int, err error) {
+	defer s.logFailure("RefreshTokenStore.RemoveRefreshTokensBySubject", &err)
+	if subjectId == "" {
+		return 0, nil
+	}
+	return s.removeOfSubject(ctx, subjectId, "subject_id = $1", subjectId)
+}
+
+// RemoveRefreshTokensBySubjectAndClient is RemoveRefreshTokensBySubject
+// limited to the tokens whose client_id equals clientId. If either argument
+// is empty, it returns (0, nil) without issuing SQL.
+func (s *RefreshTokenStore) RemoveRefreshTokensBySubjectAndClient(ctx context.Context, subjectId, clientId string) (_ int, err error) {
+	defer s.logFailure("RefreshTokenStore.RemoveRefreshTokensBySubjectAndClient", &err)
+	if subjectId == "" || clientId == "" {
+		return 0, nil
+	}
+	return s.removeOfSubject(ctx, subjectId, "subject_id = $1 AND client_id = $2", subjectId, clientId)
+}
+
+// refreshSubjectLock is the advisory lock key of the subject in parameter
+// %d, scoped to the schema. A NULL subject takes no lock.
+const refreshSubjectLock = "hashtextextended('wicket-pg/refresh-subject/' || current_schema() || '/' || $%d::text, 0)"
+
+// removeOfSubject deletes under the lock of subjectId. READ COMMITTED is
+// required: the DELETE needs a snapshot taken after the lock was granted.
+func (s *RefreshTokenStore) removeOfSubject(ctx context.Context, subjectId, where string, args ...any) (int, error) {
+	var n int
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock("+fmt.Sprintf(refreshSubjectLock, 1)+")", subjectId); err != nil {
+			return fmt.Errorf("lock subject: %w", err)
+		}
+		tag, err := tx.Exec(ctx, "DELETE FROM refresh_tokens WHERE "+where, args...)
+		n = int(tag.RowsAffected())
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("remove refresh tokens by subject: %w", err)
+	}
+	s.logger.Debug("records removed by subject", "table", "refresh_tokens", "count", n)
+	return n, nil
+}
 
 // RemoveExpired deletes tokens whose derived expiry precedes cutoff,
 // strictly (a record with expires_at == cutoff is kept), and returns how

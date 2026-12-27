@@ -47,17 +47,18 @@ func legacyPayload(t *testing.T, v any) []byte {
 }
 
 // rollBack000007 returns a fully migrated scratch schema to its v0.4.0
-// shape: the 000007 down file runs and its bookkeeping row is removed, so
-// the next Up applies 000007 to whatever rows were written in between.
-// 000008 is unrecorded too, so that it converts the handles of those rows.
+// shape: the 000008 and 000007 down files run and the bookkeeping rows are
+// removed, so the next Up applies them to the rows written in between.
 func rollBack000007(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	down, err := os.ReadFile(filepath.Join(repoRoot(t), "migrations", "000007_version_guards_session_renewed.down.sql"))
-	if err != nil {
-		t.Fatalf("read 000007 down: %v", err)
-	}
-	if _, err := pool.Exec(t.Context(), string(down)); err != nil {
-		t.Fatalf("apply 000007 down: %v", err)
+	for _, name := range []string{"000008_subject_columns", "000007_version_guards_session_renewed"} {
+		down, err := os.ReadFile(filepath.Join(repoRoot(t), "migrations", name+".down.sql"))
+		if err != nil {
+			t.Fatalf("read %s down: %v", name, err)
+		}
+		if _, err := pool.Exec(t.Context(), string(down)); err != nil {
+			t.Fatalf("apply %s down: %v", name, err)
+		}
 	}
 	if _, err := pool.Exec(t.Context(), "DELETE FROM schema_migrations WHERE version >= '000007'"); err != nil {
 		t.Fatalf("forget 000007: %v", err)

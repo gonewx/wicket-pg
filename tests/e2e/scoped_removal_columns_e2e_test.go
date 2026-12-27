@@ -32,7 +32,7 @@ import (
 func locatorColumns(t *testing.T, pool *pgxpool.Pool, table, clientColumn, handle string) (client, session *string) {
 	t.Helper()
 	err := pool.QueryRow(t.Context(),
-		"SELECT "+clientColumn+", session_id FROM "+table+" WHERE handle = $1", storedHandle(handle)).
+		"SELECT "+clientColumn+", session_id FROM "+table+" WHERE handle = $1", handle).
 		Scan(&client, &session)
 	if err != nil {
 		t.Fatalf("query %s locator columns for %s: %v", table, handle, err)

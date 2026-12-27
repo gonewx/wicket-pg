@@ -10,7 +10,7 @@
 | `migrations` | `github.com/gonewx/wicket-pg/migrations` | schema 迁移入口 |
 | `tests/conformance` | `github.com/gonewx/wicket-pg/tests/conformance` | 契约套件接入（测试用，宿主一般不需要） |
 
-依赖：`github.com/gonewx/wicket v0.15.0`（三套契约套件 `SuiteVersion` 均为 `6.0.0`；`session.Store` 的 `RenewSession` / `TouchSession` 自 v0.15.0 起进入端口；`DeviceFlowStore.TakeByDeviceCode` 与设备流 / CIBA 更新方法的 `expectedVersion` 参数自 v0.13.0 起；`RemoveOnlineRefreshTokensBySession` 自 v0.10.0 起进入端口；`TakeAuthorizationCode` 与 7 个 ByClient / BySession 方法自 wicket v0.5.0 起进入端口，`RemoveDeviceCodesBySession` 与可选端口 `storage.PushedAuthorizationRequestStore` 自 v0.8.0 起；`storage.ClientRegistrationStore` 与 `storage.ClientOriginLookup` 自 v0.5.0 起进入端口，v0.8.0 的动态客户端注册特性起要求显式注入）、`github.com/jackc/pgx/v5 v5.13.0`。
+依赖：`github.com/gonewx/wicket v0.27.0`（三套契约套件 `SuiteVersion` 均为 `7.1.0`；按用户移除的 10 个方法自 v0.18.0 起进入端口；`session.Store` 的 `RenewSession` / `TouchSession` 自 v0.15.0 起进入端口；`DeviceFlowStore.TakeByDeviceCode` 与设备流 / CIBA 更新方法的 `expectedVersion` 参数自 v0.13.0 起；`RemoveOnlineRefreshTokensBySession` 自 v0.10.0 起进入端口；`TakeAuthorizationCode` 与 7 个 ByClient / BySession 方法自 wicket v0.5.0 起进入端口，`RemoveDeviceCodesBySession` 与可选端口 `storage.PushedAuthorizationRequestStore` 自 v0.8.0 起；`storage.ClientRegistrationStore` 与 `storage.ClientOriginLookup` 自 v0.5.0 起进入端口，v0.8.0 的动态客户端注册特性起要求显式注入）、`github.com/jackc/pgx/v5 v5.13.0`。
 
 ## 二、store 包
 
@@ -34,7 +34,6 @@ func NewKeyRecordStore(pool *pgxpool.Pool, logger *slog.Logger) *KeyRecordStore
 - `logger` 可 nil，回退 `slog.Default()`。操作失败时记一条 Error（方法名 + SQLSTATE 或 Go 错误类型），哨兵错误与调用方取消不记。
 - 查找键含 NUL 或非法 UTF-8 时按未命中处理。
 - 传入 nil 记录返回错误，不 panic。
-- 授权码、刷新令牌、引用令牌、设备码与 CIBA 请求号落库时只存 SHA-256 摘要（000008）；端口入参与返回值不变。
 
 ### 授权码（`storage.AuthorizationCodeStore`）
 
@@ -45,6 +44,8 @@ func (s *AuthorizationCodeStore) RemoveAuthorizationCode(ctx context.Context, ha
 func (s *AuthorizationCodeStore) TakeAuthorizationCode(ctx context.Context, handle string) (*models.AuthorizationCode, error)  // 原子取出（AD-12），未命中返 ErrNotFound
 func (s *AuthorizationCodeStore) RemoveAuthorizationCodesByClient(ctx context.Context, clientId string) (int, error)  // 按条件移除（AD-13），返回删除条数
 func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySession(ctx context.Context, sessionId string) (int, error)
+func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySubject(ctx context.Context, subjectId string) (int, error)  // 按用户移除，空参数不匹配
+func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error)
 func (s *AuthorizationCodeStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error)
 func (s *AuthorizationCodeStore) ConformsTo() string
 ```
@@ -59,6 +60,8 @@ func (s *RefreshTokenStore) RemoveRefreshToken(ctx context.Context, handle strin
 func (s *RefreshTokenStore) RemoveRefreshTokensByClient(ctx context.Context, clientId string) (int, error)  // AD-13
 func (s *RefreshTokenStore) RemoveRefreshTokensBySession(ctx context.Context, sessionId string) (int, error)
 func (s *RefreshTokenStore) RemoveOnlineRefreshTokensBySession(ctx context.Context, sessionId string) (int, error)  // 仅删 AuthorizedScopes 不含精确元素 offline_access 的令牌
+func (s *RefreshTokenStore) RemoveRefreshTokensBySubject(ctx context.Context, subjectId string) (int, error)  // 按用户移除，空参数不匹配
+func (s *RefreshTokenStore) RemoveRefreshTokensBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error)
 func (s *RefreshTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error)
 func (s *RefreshTokenStore) ConformsTo() string
 ```
@@ -69,9 +72,10 @@ func (s *RefreshTokenStore) ConformsTo() string
 func (s *ReferenceTokenStore) StoreReferenceToken(ctx context.Context, handle string, token *models.Token) error  // insert-only
 func (s *ReferenceTokenStore) GetReferenceToken(ctx context.Context, handle string) (*models.Token, error)
 func (s *ReferenceTokenStore) RemoveReferenceToken(ctx context.Context, handle string) error
-func (s *ReferenceTokenStore) RemoveReferenceTokens(ctx context.Context, subjectId, clientId string) error  // 按 subject + client 对吊销（client_id 列定位，payload 匹配 subject）
+func (s *ReferenceTokenStore) RemoveReferenceTokens(ctx context.Context, subjectId, clientId string) error  // 按 subject + client 对吊销（按 subject_id 与 client_id 列单条 DELETE；空参数匹配该列为 NULL 的行）
 func (s *ReferenceTokenStore) RemoveReferenceTokensByClient(ctx context.Context, clientId string) (int, error)  // AD-13
 func (s *ReferenceTokenStore) RemoveReferenceTokensBySession(ctx context.Context, sessionId string) (int, error)  // session 取 Token.SessionId()（sid claim）
+func (s *ReferenceTokenStore) RemoveReferenceTokensBySubject(ctx context.Context, subjectId string) (int, error)  // 按用户移除，空参数不匹配
 func (s *ReferenceTokenStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error)
 func (s *ReferenceTokenStore) ConformsTo() string
 ```
@@ -84,6 +88,7 @@ func (s *UserConsentStore) GetUserConsent(ctx context.Context, subjectId, client
 func (s *UserConsentStore) GetAllUserConsents(ctx context.Context, subjectId string) ([]*models.Consent, error)
 func (s *UserConsentStore) RemoveUserConsent(ctx context.Context, subjectId, clientId string) error
 func (s *UserConsentStore) RemoveUserConsentsByClient(ctx context.Context, clientId string) (int, error)  // AD-13
+func (s *UserConsentStore) RemoveUserConsentsBySubject(ctx context.Context, subjectId string) (int, error)  // 按用户移除，空参数不匹配
 func (s *UserConsentStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error)
 func (s *UserConsentStore) ConformsTo() string
 ```
@@ -110,6 +115,8 @@ func (s *DeviceFlowStore) UpdateByUserCode(ctx context.Context, userCode string,
 func (s *DeviceFlowStore) TakeByDeviceCode(ctx context.Context, deviceCode string) (*models.DeviceCode, error)  // 原子取出，连同 user code 一并删除
 func (s *DeviceFlowStore) RemoveByDeviceCode(ctx context.Context, deviceCode string) error
 func (s *DeviceFlowStore) RemoveDeviceCodesBySession(ctx context.Context, sessionId string) (int, error)  // AD-13；一行承载双码，计数一次
+func (s *DeviceFlowStore) RemoveDeviceCodesBySubject(ctx context.Context, subjectId string) (int, error)  // 按用户移除，空参数不匹配
+func (s *DeviceFlowStore) RemoveDeviceCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error)
 func (s *DeviceFlowStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error)
 func (s *DeviceFlowStore) ConformsTo() string
 ```
@@ -121,6 +128,8 @@ func (s *BackchannelAuthenticationRequestStore) StoreBackchannelAuthenticationRe
 func (s *BackchannelAuthenticationRequestStore) FindBackchannelAuthenticationRequest(ctx context.Context, requestID string) (*models.BackchannelAuthenticationRequest, error)
 func (s *BackchannelAuthenticationRequestStore) UpdateBackchannelAuthenticationRequest(ctx context.Context, requestID string, data *models.BackchannelAuthenticationRequest, expectedVersion int) error  // 版本守卫；缺失 ErrNotFound
 func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequest(ctx context.Context, requestID string) error
+func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequestsBySubject(ctx context.Context, subjectId string) (int, error)  // 按用户移除，空参数不匹配
+func (s *BackchannelAuthenticationRequestStore) RemoveBackchannelAuthenticationRequestsBySubjectAndClient(ctx context.Context, subjectId, clientId string) (int, error)
 func (s *BackchannelAuthenticationRequestStore) RemoveExpired(ctx context.Context, cutoff time.Time) (int, error)
 func (s *BackchannelAuthenticationRequestStore) ConformsTo() string
 ```
@@ -230,11 +239,11 @@ func Down(ctx context.Context, pool *pgxpool.Pool) error  // 逆序回滚已应�
 
 | Store | 值 |
 |---|---|
-| 九个 grant 族 store（含 `PushedAuthorizationRequestStore` 与 `ClientRegistrationStore`） | `"6.0.0"`，与 `storagetest.SuiteVersion` 比对 |
-| `SessionStore` | `"6.0.0"`，与 `sessiontest.SuiteVersion` 比对 |
-| `KeyRecordStore` | `"6.0.0"`，与 `keymgmttest.SuiteVersion` 比对 |
+| 九个 grant 族 store（含 `PushedAuthorizationRequestStore` 与 `ClientRegistrationStore`） | `"7.1.0"`，与 `storagetest.SuiteVersion` 比对 |
+| `SessionStore` | `"7.1.0"`，与 `sessiontest.SuiteVersion` 比对 |
+| `KeyRecordStore` | `"7.1.0"`，与 `keymgmttest.SuiteVersion` 比对 |
 
-返回值是本模块的常量 `verifiedSuiteVersion`，即本仓已通过的套件版本；wicket v0.15.0 下三套件同步为 `6.0.0`（wicket 自 v0.3.0 起让三套件版本同步递进；v0.10.0 因 `storage.RefreshTokenStore` 新增方法从 3.0.0 递进到 4.0.0，v0.13.0 因设备流 / CIBA 端口改签名递进到 5.0.0，v0.15.0 因 `session.Store` 新增方法递进到 6.0.0；本仓没有面向 5.0.0 的发布）。宿主在装配期分别与对应套件的 `SuiteVersion` 比对。宿主引入更新的 wicket 时两者会不相等，说明本适配器尚未在该套件版本上验证过（v0.5.0 及更早版本直接返回套件常量，该比对恒成立）。
+返回值是本模块的常量 `verifiedSuiteVersion`，即本仓已通过的套件版本；wicket v0.27.0 下三套件同步为 `7.1.0`（wicket 自 v0.3.0 起让三套件版本同步递进；v0.10.0 因 `storage.RefreshTokenStore` 新增方法从 3.0.0 递进到 4.0.0，v0.13.0 因设备流 / CIBA 端口改签名递进到 5.0.0，v0.15.0 因 `session.Store` 新增方法递进到 6.0.0；本仓没有面向 5.0.0 的发布）。宿主在装配期分别与对应套件的 `SuiteVersion` 比对。宿主引入更新的 wicket 时两者会不相等，说明本适配器尚未在该套件版本上验证过（v0.5.0 及更早版本直接返回套件常量，该比对恒成立）。
 
 ## 六、宿主集成最小示例（完整见 README.md）
 

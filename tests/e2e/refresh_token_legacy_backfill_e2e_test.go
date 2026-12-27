@@ -31,10 +31,6 @@ const legacyRefreshTokenFilter = "SELECT handle FROM refresh_tokens WHERE expire
 // UpdateRefreshToken with the read Version) recomputes expires_at, and the
 // backfilled token survives the same RemoveExpired call that removes the
 // untouched legacy token.
-//
-// Since migration 000008 the filter yields stored keys, which the port does
-// not accept, so a host has to run the recipe on v0.5.0, before 000008. The
-// store behaviour the recipe relies on is unchanged and pinned here.
 func TestE2ELegacyRefreshTokenBackfillSurvivesRemoveExpired(t *testing.T) {
 	pool := newScratchPool(t)
 	ctx := t.Context()
@@ -56,7 +52,7 @@ func TestE2ELegacyRefreshTokenBackfillSurvivesRemoveExpired(t *testing.T) {
 	}
 
 	// The filter selects exactly the two legacy handles.
-	if got, want := legacyHandles(t, pool), storedHandles("legacy-backfilled", "legacy-untouched"); !slices.Equal(got, want) {
+	if got, want := legacyHandles(t, pool), []string{"legacy-backfilled", "legacy-untouched"}; !slices.Equal(got, want) {
 		t.Fatalf("legacy filter selected %v, want %v", got, want)
 	}
 
@@ -80,13 +76,13 @@ func TestE2ELegacyRefreshTokenBackfillSurvivesRemoveExpired(t *testing.T) {
 
 	var expiresAt time.Time
 	if err := pool.QueryRow(ctx,
-		"SELECT expires_at FROM refresh_tokens WHERE handle = $1", storedHandle("legacy-backfilled")).Scan(&expiresAt); err != nil {
+		"SELECT expires_at FROM refresh_tokens WHERE handle = $1", "legacy-backfilled").Scan(&expiresAt); err != nil {
 		t.Fatalf("read expires_at: %v", err)
 	}
 	if want := fixedNow.Add(30 * 24 * time.Hour); !expiresAt.Equal(want) {
 		t.Errorf("backfilled expires_at = %v, want %v", expiresAt, want)
 	}
-	if got, want := legacyHandles(t, pool), storedHandles("legacy-untouched"); !slices.Equal(got, want) {
+	if got, want := legacyHandles(t, pool), []string{"legacy-untouched"}; !slices.Equal(got, want) {
 		t.Errorf("legacy filter after backfill selected %v, want %v", got, want)
 	}
 
@@ -114,15 +110,4 @@ func legacyHandles(t *testing.T, pool *pgxpool.Pool) []string {
 		t.Fatalf("legacy filter rows: %v", err)
 	}
 	return handles
-}
-
-// storedHandles returns the stored form of each handle, in the order the
-// legacy filter lists them.
-func storedHandles(handles ...string) []string {
-	out := make([]string, len(handles))
-	for i, h := range handles {
-		out[i] = storedHandle(h)
-	}
-	slices.Sort(out)
-	return out
 }

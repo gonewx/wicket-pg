@@ -46,8 +46,8 @@ func (s *AuthorizationCodeStore) StoreAuthorizationCode(ctx context.Context, han
 	}
 	expiresAt := code.CreationTime.Add(time.Duration(code.Lifetime) * time.Second)
 	_, err = s.pool.Exec(ctx,
-		"INSERT INTO authorization_codes (handle, client_id, session_id, expires_at, payload) VALUES ($1, $2, $3, $4, $5)",
-		storedKey(handle), nullIfEmpty(code.ClientId), nullIfEmpty(code.SessionId), expiresAt, payload)
+		"INSERT INTO authorization_codes (handle, client_id, session_id, subject_id, expires_at, payload) VALUES ($1, $2, $3, $4, $5, $6)",
+		handle, nullIfEmpty(code.ClientId), nullIfEmpty(code.SessionId), nullIfEmpty(code.SubjectId()), expiresAt, payload)
 	if err != nil {
 		return mapDuplicateErr(err, storage.ErrDuplicateHandle)
 	}
@@ -61,9 +61,12 @@ func (s *AuthorizationCodeStore) StoreAuthorizationCode(ctx context.Context, han
 // (nil, nil).
 func (s *AuthorizationCodeStore) GetAuthorizationCode(ctx context.Context, handle string) (_ *models.AuthorizationCode, err error) {
 	defer s.logFailure("AuthorizationCodeStore.GetAuthorizationCode", &err)
+	if !storableText(handle) {
+		return nil, storage.ErrNotFound
+	}
 	var payload []byte
 	err = s.pool.QueryRow(ctx,
-		"SELECT payload FROM authorization_codes WHERE handle = $1", storedKey(handle)).Scan(&payload)
+		"SELECT payload FROM authorization_codes WHERE handle = $1", handle).Scan(&payload)
 	if err != nil {
 		return nil, mapReadErr(err, storage.ErrNotFound)
 	}
@@ -80,7 +83,7 @@ func (s *AuthorizationCodeStore) GetAuthorizationCode(ctx context.Context, handl
 func (s *AuthorizationCodeStore) RemoveAuthorizationCode(ctx context.Context, handle string) (err error) {
 	defer s.logFailure("AuthorizationCodeStore.RemoveAuthorizationCode", &err)
 	_, err = s.pool.Exec(ctx,
-		"DELETE FROM authorization_codes WHERE handle = $1", storedKey(handle))
+		"DELETE FROM authorization_codes WHERE handle = $1", handle)
 	if err != nil {
 		return fmt.Errorf("remove authorization code: %w", err)
 	}
@@ -103,9 +106,12 @@ func (s *AuthorizationCodeStore) RemoveAuthorizationCode(ctx context.Context, ha
 // then misses with storage.ErrNotFound.
 func (s *AuthorizationCodeStore) TakeAuthorizationCode(ctx context.Context, handle string) (_ *models.AuthorizationCode, err error) {
 	defer s.logFailure("AuthorizationCodeStore.TakeAuthorizationCode", &err)
+	if !storableText(handle) {
+		return nil, storage.ErrNotFound
+	}
 	var payload []byte
 	err = s.pool.QueryRow(ctx,
-		"DELETE FROM authorization_codes WHERE handle = $1 RETURNING payload", storedKey(handle)).Scan(&payload)
+		"DELETE FROM authorization_codes WHERE handle = $1 RETURNING payload", handle).Scan(&payload)
 	if err != nil {
 		return nil, fmt.Errorf("take authorization code: %w", mapReadErr(err, storage.ErrNotFound))
 	}
@@ -155,6 +161,30 @@ func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySession(ctx context.C
 	n := int(tag.RowsAffected())
 	s.logger.Debug("authorization codes removed by session", "session_prefix", handlePrefix(sessionId), "count", n)
 	return n, nil
+}
+
+// RemoveAuthorizationCodesBySubject deletes every authorization code whose subject
+// (AuthorizationCode.SubjectId()) equals subjectId, for every client, in one DELETE on the
+// subject_id column and returns how many rows were removed. Zero matches
+// return (0, nil). An empty subjectId returns (0, nil) without issuing SQL,
+// so records without a subject are never selected.
+func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySubject(ctx context.Context, subjectId string) (_ int, err error) {
+	defer s.logFailure("AuthorizationCodeStore.RemoveAuthorizationCodesBySubject", &err)
+	if subjectId == "" {
+		return 0, nil
+	}
+	return s.deleteBySubject(ctx, "authorization_codes", subjectId)
+}
+
+// RemoveAuthorizationCodesBySubjectAndClient is RemoveAuthorizationCodesBySubject
+// limited to the records whose client_id equals clientId. If either argument
+// is empty, it returns (0, nil) without issuing SQL.
+func (s *AuthorizationCodeStore) RemoveAuthorizationCodesBySubjectAndClient(ctx context.Context, subjectId, clientId string) (_ int, err error) {
+	defer s.logFailure("AuthorizationCodeStore.RemoveAuthorizationCodesBySubjectAndClient", &err)
+	if subjectId == "" || clientId == "" {
+		return 0, nil
+	}
+	return s.deleteBySubjectAndClient(ctx, "authorization_codes", subjectId, clientId)
 }
 
 // RemoveExpired deletes codes whose derived expiry precedes cutoff, strictly

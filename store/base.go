@@ -39,7 +39,7 @@ import (
 // stores were verified against, reported by every ConformsTo. It is a
 // constant of this module rather than the suites' own, which would follow
 // whatever wicket release the host builds with and always agree with it.
-const verifiedSuiteVersion = "6.0.0"
+const verifiedSuiteVersion = "7.1.0"
 
 // errNilRecord is returned for a nil record before any statement is sent.
 var errNilRecord = errors.New("nil record")

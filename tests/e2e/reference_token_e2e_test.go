@@ -60,7 +60,7 @@ func assertReferenceTokenExpiresAt(t *testing.T, pool *pgxpool.Pool, handle stri
 	t.Helper()
 	var got time.Time
 	err := pool.QueryRow(t.Context(),
-		"SELECT expires_at FROM reference_tokens WHERE handle = $1", storedHandle(handle)).Scan(&got)
+		"SELECT expires_at FROM reference_tokens WHERE handle = $1", handle).Scan(&got)
 	if err != nil {
 		t.Fatalf("query expires_at for %s: %v", handle, err)
 	}

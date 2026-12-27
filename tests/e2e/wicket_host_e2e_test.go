@@ -27,6 +27,7 @@ import (
 	"github.com/gonewx/wicket/utils"
 	contexts "github.com/gonewx/wicket/validators/contexts"
 	vmodels "github.com/gonewx/wicket/validators/models"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // passwordUser accepts one fixed user.
@@ -40,15 +41,16 @@ func (passwordUser) Validate(c *contexts.ResourceOwnerPasswordValidationContext)
 	return nil
 }
 
-// TestE2EWicketHostRunsOnTheStores assembles a wicket host the way the
-// README shows, with every required store from this module and no in-memory
-// store fallback, and drives a token through issue, refresh, introspection
-// and revocation over HTTP.
-func TestE2EWicketHostRunsOnTheStores(t *testing.T) {
-	pool := newScratchPool(t)
-	if err := migrations.Up(t.Context(), pool); err != nil {
-		t.Fatalf("Up: %v", err)
-	}
+// wicketHost is a running host and the calls the tests make to it.
+type wicketHost struct {
+	post   func(path, user string, form url.Values) (int, map[string]any)
+	active func(token any) any
+}
+
+// newWicketHost assembles a wicket host the way the README shows, with every
+// required store from this module and no in-memory store fallback.
+func newWicketHost(t *testing.T, pool *pgxpool.Pool, handles storage.HandleStorage) wicketHost {
+	t.Helper()
 	logger := discardLogger()
 
 	root, err := di.NewRoot()
@@ -58,6 +60,7 @@ func TestE2EWicketHostRunsOnTheStores(t *testing.T) {
 	t.Cleanup(func() { _ = root.Close() })
 	cfg := root.ServerConfig()
 	cfg.SetLogger(logger)
+	cfg.SetHandleStorage(handles)
 	cfg.SetAuthorizationCodeStore(store.NewAuthorizationCodeStore(pool, logger))
 	cfg.SetRefreshTokenStore(store.NewRefreshTokenStore(pool, logger))
 	cfg.SetReferenceTokenStore(store.NewReferenceTokenStore(pool, logger))
@@ -109,14 +112,14 @@ func TestE2EWicketHostRunsOnTheStores(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultServer: %v", err)
 	}
-	host := httptest.NewServer(hosting.ScopeMiddleware(root)(srv.UseWicket()(http.NotFoundHandler())))
-	t.Cleanup(host.Close)
+	web := httptest.NewServer(hosting.ScopeMiddleware(root)(srv.UseWicket()(http.NotFoundHandler())))
+	t.Cleanup(web.Close)
 
 	post := func(path, user string, form url.Values) (int, map[string]any) {
 		t.Helper()
 		form.Set("client_id", user)
 		form.Set("client_secret", "secret")
-		resp, err := http.PostForm(host.URL+path, form)
+		resp, err := http.PostForm(web.URL+path, form)
 		if err != nil {
 			t.Fatalf("POST %s: %v", path, err)
 		}
@@ -133,35 +136,108 @@ func TestE2EWicketHostRunsOnTheStores(t *testing.T) {
 		}
 		return body["active"]
 	}
+	return wicketHost{post: post, active: active}
+}
 
-	status, issued := post("/connect/token", "client", url.Values{
+// TestE2EWicketHostRunsOnTheStores drives a token through issue, refresh,
+// introspection and revocation over HTTP, once for each way wicket can key
+// the handles it gives to the stores.
+func TestE2EWicketHostRunsOnTheStores(t *testing.T) {
+	for name, handles := range map[string]storage.HandleStorage{
+		"Raw": storage.HandleStorageRaw, "Hashed": storage.HandleStorageHashed, "HashedOnly": storage.HandleStorageHashedOnly,
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := newScratchPool(t)
+			if err := migrations.Up(t.Context(), pool); err != nil {
+				t.Fatalf("Up: %v", err)
+			}
+			runTokenLifecycle(t, newWicketHost(t, pool, handles))
+		})
+	}
+}
+
+// TestE2EWicketHostFindsRecordsKeyedByRawHandle asserts that a host that
+// hashes handles redeems a refresh token stored before it did so.
+func TestE2EWicketHostFindsRecordsKeyedByRawHandle(t *testing.T) {
+	pool := newScratchPool(t)
+	if err := migrations.Up(t.Context(), pool); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	issued := issueTokens(t, newWicketHost(t, pool, storage.HandleStorageRaw))
+	host := newWicketHost(t, pool, storage.HandleStorageHashed)
+	if host.active(issued["access_token"]) != true {
+		t.Error("access token stored under its raw handle is not active")
+	}
+	if status, body := host.post("/connect/token", "client", url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {issued["refresh_token"].(string)}}); status != http.StatusOK {
+		t.Errorf("refresh = %d %v, want 200", status, body)
+	}
+}
+
+// TestE2EWicketRekeyStatementFitsTheTables asserts that the statement wicket's
+// guide gives for hashing the keys of old records works on the handle column:
+// afterwards a host that only looks for hashed keys redeems the tokens.
+func TestE2EWicketRekeyStatementFitsTheTables(t *testing.T) {
+	pool := newScratchPool(t)
+	if err := migrations.Up(t.Context(), pool); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	issued := issueTokens(t, newWicketHost(t, pool, storage.HandleStorageRaw))
+	for table, kind := range map[string]storage.HandleKind{
+		"refresh_tokens": storage.HandleKindRefreshToken, "reference_tokens": storage.HandleKindReferenceToken,
+	} {
+		if _, err := pool.Exec(t.Context(), "UPDATE "+table+" SET handle = 'wicketh1_' || translate(rtrim(encode(sha256(convert_to("+
+			"'wicket.handle.v1:"+string(kind)+":' || handle, 'UTF8')), 'base64'), '='), '+/', '-_') "+
+			`WHERE handle NOT LIKE 'wicketh1\_%'`); err != nil {
+			t.Fatalf("rekey %s: %v", table, err)
+		}
+	}
+	host := newWicketHost(t, pool, storage.HandleStorageHashedOnly)
+	if host.active(issued["access_token"]) != true {
+		t.Error("access token is not active after its key was hashed")
+	}
+	if status, body := host.post("/connect/token", "client", url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {issued["refresh_token"].(string)}}); status != http.StatusOK {
+		t.Errorf("refresh = %d %v, want 200", status, body)
+	}
+}
+
+func issueTokens(t *testing.T, host wicketHost) map[string]any {
+	t.Helper()
+	status, issued := host.post("/connect/token", "client", url.Values{
 		"grant_type": {"password"}, "username": {"alice"}, "password": {"test"}, "scope": {"api offline_access"}})
 	if status != http.StatusOK || issued["refresh_token"] == nil || issued["access_token"] == nil {
 		t.Fatalf("token = %d %v", status, issued)
 	}
-	if active(issued["access_token"]) != true {
+	return issued
+}
+
+func runTokenLifecycle(t *testing.T, host wicketHost) {
+	t.Helper()
+	issued := issueTokens(t, host)
+	if host.active(issued["access_token"]) != true {
 		t.Error("issued access token is not active")
 	}
 
-	status, refreshed := post("/connect/token", "client", url.Values{
+	status, refreshed := host.post("/connect/token", "client", url.Values{
 		"grant_type": {"refresh_token"}, "refresh_token": {issued["refresh_token"].(string)}})
 	if status != http.StatusOK || refreshed["access_token"] == nil {
 		t.Fatalf("refresh = %d %v", status, refreshed)
 	}
 	current := refreshed["refresh_token"].(string)
-	if status, body := post("/connect/revocation", "client", url.Values{
+	if status, body := host.post("/connect/revocation", "client", url.Values{
 		"token": {current}, "token_type_hint": {"refresh_token"}}); status != http.StatusOK {
 		t.Fatalf("revocation = %d %v", status, body)
 	}
-	if active(refreshed["access_token"]) != false {
+	if host.active(refreshed["access_token"]) != false {
 		t.Error("access token still active after its refresh token was revoked")
 	}
-	if status, body := post("/connect/token", "client", url.Values{
+	if status, body := host.post("/connect/token", "client", url.Values{
 		"grant_type": {"refresh_token"}, "refresh_token": {current}}); status != http.StatusBadRequest {
 		t.Errorf("redeeming a revoked refresh token = %d %v, want 400", status, body)
 	}
 	// Unstorable request values are ordinary misses end to end.
-	if status, body := post("/connect/token", "client", url.Values{
+	if status, body := host.post("/connect/token", "client", url.Values{
 		"grant_type": {"refresh_token"}, "refresh_token": {"abc\x00def"}}); status != http.StatusBadRequest {
 		t.Errorf("refresh token with NUL = %d %v, want 400", status, body)
 	}

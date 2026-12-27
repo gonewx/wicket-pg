@@ -49,7 +49,7 @@
 - **幂等**：`schema_migrations(version, applied_at)` 记账，重复 `Up` 跳过已应用版本；`Down` 逆序回滚全部已应用迁移（会删除所有表和数据，含 `000001`；不能用来单独撤销 000004，见 [deployment-guide.md](./deployment-guide.md) 第六节）。
 - **search_path 中立**：DDL 不写 schema 名，全部相对连接当前 search_path——宿主与测试工厂可钉专属 schema 隔离。
 - **执行语义**：每文件一个事务，单连接执行（所有语句落在该连接当前 search_path）；**不起后台 goroutine**。
-- **版本历史**：`000001_init`（初始 9 表 + 记账表 + 13 索引）→ `000002_device_flow_user_code`（user_code 列 + 唯一索引）→ `000003_session_subject_id`（subject_id 列 + 索引）→ `000004_scoped_removal_columns`（7 个定位列 + 8 个索引，同事务从 payload 回填存量行）→ `000005_pushed_authorization_requests`（新表 + 回收索引，不动既有表、无回填）→ `000006_client_registrations`（新表 + origin GIN 索引，不动既有表、无回填） → `000007_version_guards_session_renewed`（`device_codes` / `backchannel_auth_requests` 的 `version` 列与 `sessions.renewed` 列，无索引，同事务从 payload 回填 `renewed`）→ `000008_hashed_bearer_handles`（五张表的 `handle` 改存 SHA-256 摘要，不可逆；待发布）。
+- **版本历史**：`000001_init`（初始 9 表 + 记账表 + 13 索引）→ `000002_device_flow_user_code`（user_code 列 + 唯一索引）→ `000003_session_subject_id`（subject_id 列 + 索引）→ `000004_scoped_removal_columns`（7 个定位列 + 8 个索引，同事务从 payload 回填存量行）→ `000005_pushed_authorization_requests`（新表 + 回收索引，不动既有表、无回填）→ `000006_client_registrations`（新表 + origin GIN 索引，不动既有表、无回填） → `000007_version_guards_session_renewed`（`device_codes` / `backchannel_auth_requests` 的 `version` 列与 `sessions.renewed` 列，无索引，同事务从 payload 回填 `renewed`）→ `000008_subject_columns`（五张表的 `subject_id`、`device_codes` 与 `backchannel_auth_requests` 的 `client_id`，5 个复合索引，同事务从 payload 回填；待发布）。
 
 ## 六、已知风险（deferred-work 留档）
 

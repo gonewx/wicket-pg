@@ -21,7 +21,7 @@ flowchart TD
 |---|---|---|
 | `lineage-gates` | 三项血缘门禁（版权头 / 零上游标注 / 中性提交信息） | Go `1.27.0` |
 | `build` | `go build ./...` + `go test ./...`（无库测试自动 skip） | Go `1.27.0`，`needs: lineage-gates` |
-| `conformance` | 两个步骤共用同一 PG：`Contract suites` 跑三组契约套件（grant 族 9 口 + session + keymgmt，6.0.0）；`E2E` 跑 `tests/e2e/` 真实库语义测试（直接列断言、000004 与 000007 回填等）。30 分钟超时 | `postgres:15` 至 `postgres:18` 各跑一遍（service 容器），`WICKET_PG_TEST_DATABASE_URL` 注入 |
+| `conformance` | 两个步骤共用同一 PG：`Contract suites` 跑三组契约套件（grant 族 9 口 + session + keymgmt，7.1.0）；`E2E` 跑 `tests/e2e/` 真实库语义测试（直接列断言、000004 与 000007 回填等）。30 分钟超时 | `postgres:15` 至 `postgres:18` 各跑一遍（service 容器），`WICKET_PG_TEST_DATABASE_URL` 注入 |
 | `race` | `go test -race ./...`，带数据库 | `postgres:15` service 容器，45 分钟超时 |
 | `checks` | `go vet`、`golangci-lint` v2.16.0、`govulncheck` v1.9.0 | Go `1.27.0` |
 
@@ -119,12 +119,28 @@ NO_PROXY="*" HTTP_PROXY="" HTTPS_PROXY="" gh <command>
 2. 启动序列中调用 `migrations.Up(ctx, pool)`（幂等）；
 3. 构造九个 store 注入 wicket（开启 wicket 的 PAR 特性时再加 `PushedAuthorizationRequestStore`；开启动态客户端注册或依赖它的特性时再加 `ClientRegistrationStore`，经 `ServerConfig.SetClientRegistrationStore` 注入，它同时实现 `storage.ClientOriginLookup` 并服务全部客户端读取，与 `SetClientStore` / `SetClients` / `SetClientsProvider` 互斥；全开共十一个。这两个 store 自 v0.3.0 起提供，开启 DCR 前须先预置既有客户端，见下文「开启 DCR 前预置既有客户端」），装配期调用各 store 的 `ConformsTo()` 分别与对应套件的 `SuiteVersion` 常量比对（`storagetest` / `sessiontest` / `keymgmttest`，当前均为 6.0.0；不要硬编码字面量）。比对不相等说明本适配器未在宿主所用的 wicket 套件版本上验证过（v0.5.0 及更早版本恒相等，见 `docs/api-contracts.md` 第五节）。
 
-已在跑 v0.5.0 的宿主升级到下一版本（待发布）：
+已在跑 v0.5.0 的宿主升级到下一版本（待发布，要求 wicket v0.27.0，先读 wicket CHANGELOG 的 `[0.16.0]` 至 `[0.27.0]`）：
 
-1. **先停掉所有 v0.5.0 写入方，再执行 `migrations.Up(ctx, pool)` 应用 000008**。它在一个事务内把授权码、刷新令牌、引用令牌、设备码、CIBA 请求五张表的 `handle` 改为 SHA-256 摘要。v0.5.0 按原文查找，与新版本互相读不到对方写的行。已签发的令牌继续有效。
-2. **大表在维护窗口内执行**，可先用 `RemoveExpired` 回收过期记录。
-3. **不可逆，执行前先备份**。回退到 v0.5.0 后，已有令牌的持有者须重新授权。
-4. **从 v0.1.x 来的宿主须先在 v0.5.0 上完成 6.4 的回填**：该步骤从库中读取句柄原文，000008 之后已无原文。
+1. **先停掉所有 v0.5.0 实例，再执行 `migrations.Up(ctx, pool)` 应用 000008**。它给授权码、刷新令牌、引用令牌、设备码、CIBA 请求五张表加用户列与索引，并在同一事务内从载荷回填。之后由 v0.5.0 写入的行没有用户列，按用户撤销会漏掉它们，而且不报错。
+2. **大表在维护窗口内执行**，可先用 `RemoveExpired` 回收过期记录（从 v0.1.x 来的宿主，完成 6.4 之前不要对刷新令牌这样做）。
+3. **调用 `cfg.SetHandleStorage(storage.HandleStorageHashed)`**，不调用则 `Freeze()` 会 panic。该档位能找到升级前签发的令牌，新令牌的键由 wicket 散列。仍有以原文为键的记录时不要用 `HandleStorageHashedOnly`。
+4. **装配期比对 `ConformsTo()`**：变为 7.1.0，硬编码 `6.0.0` 的宿主须同步修改。
+
+回退到 v0.5.0：表结构不必回退，但启动旧版之前，先删除授权码、刷新令牌、引用令牌、设备码四张表中 `handle` 以 `wicketh1_` 开头的记录，持有者须重新授权。wicket v0.25.0 及更早版本会把这样的键当作有效句柄，撤销时又找不到这些记录。再次升级时，旧版期间写入的行没有用户列，须先停旧版，再单独撤销 000008 后重新应用：
+
+```sql
+BEGIN;
+-- 执行 migrations/000008_subject_columns.down.sql 的全部语句，然后：
+DELETE FROM schema_migrations WHERE version = '000008';
+COMMIT;
+```
+
+之后调用 `migrations.Up(ctx, pool)`，000008 会重新回填全部行。
+
+wicket 指南「迁移旧记录」中的语句：
+
+- **改键的 `UPDATE` 可用**：列名同为 `handle`，由 `tests/e2e/wicket_host_e2e_test.go` 实测。
+- **改 `RotatedTo` 链接的 `UPDATE` 与链接计数不可用**：本仓的载荷是编码后存储的，SQL 读不到该字段。没有另写程序改写链接时，请留在 `HandleStorageHashed`，它两种形式都认。
 
 已在跑 v0.4.x 的宿主升级到 v0.5.0：`GOWORK=off go get github.com/gonewx/wicket-pg@v0.5.0`，它会把宿主的 wicket 依赖抬到 v0.15.0（先读 wicket CHANGELOG 的 `[0.11.0]` 至 `[0.15.0]`；本仓没有面向 wicket v0.13.0 / v0.14.0 的发布）。步骤：
 
@@ -214,8 +230,6 @@ SELECT handle FROM device_codes        WHERE position('\u0000' in convert_from(d
 - **禁止用 `migrations.Down` 回退**：它会逆序回滚全部已应用迁移（含 `000001`），删除所有表和数据，不能用来单独撤销 000004。
 
 ### 6.4 v0.1.x 刷新令牌回填
-
-> 只能在 v0.5.0 及更早版本上执行，须在应用 000008 之前完成：000008 之后 `handle` 列是摘要，不能传给 `GetRefreshToken`。
 
 **为什么要回填**：wicket v0.1.x 签发刷新令牌时不设置 `CreationTime` 和 `Lifetime`，两者都是零值。本仓在写入和更新时按 `CreationTime + Lifetime` 推导 `expires_at`，这类令牌因此得到 `0001-01-01`。`RefreshTokenStore.RemoveExpired(ctx, cutoff)` 删除 `expires_at < cutoff` 的记录，所以升级后第一次调用就会删除全部未回填的旧刷新令牌，包括仍然有效的，持有者只能重新授权。wicket v0.8.0 核心会在某个旧令牌首次兑换成功时补记这两个字段，但从未被兑换过的令牌一直保持零值。授权码、引用（访问）令牌和设备码不受影响：wicket v0.1.x 签发它们时都带 `CreationTime` / `Lifetime`。
 
