@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/gonewx/wicket-pg/migrations"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -37,12 +38,21 @@ const testDatabaseURLEnv = "WICKET_PG_TEST_DATABASE_URL"
 // the pool and at most factoryMaxConns takers reach the database at once;
 // that is still enough contention to expose a non-atomic Get-then-Remove.
 // The cap trades suite concurrency for a bounded connection footprint.
+// factoryAllConns caps the pools of all parallel cases together, far below
+// the 100 connections a stock server accepts: a closed connection counts
+// there until its backend has exited.
 // factoryIdleDrain is both the idle lifetime of a
 // pooled connection and the health check period that reclaims it.
 const (
 	factoryMaxConns  = 8
+	factoryAllConns  = 32
 	factoryIdleDrain = 100 * time.Millisecond
 )
+
+// connSlots holds one token per open store connection. A connection attempt
+// waits for a free slot; idle connections give theirs back when they drain,
+// and no store operation needs two connections, so waiting always ends.
+var connSlots = make(chan struct{}, factoryAllConns)
 
 // NewStore returns a store factory for a conformance suite. Every call of
 // the returned function creates a fresh isolated environment: a unique
@@ -99,6 +109,15 @@ func NewStore[T any](t *testing.T, construct func(pool *pgxpool.Pool, logger *sl
 		cfg.MaxConns = factoryMaxConns
 		cfg.MaxConnIdleTime = factoryIdleDrain
 		cfg.HealthCheckPeriod = factoryIdleDrain
+		cfg.BeforeConnect = func(ctx context.Context, _ *pgx.ConnConfig) error {
+			select {
+			case connSlots <- struct{}{}:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		cfg.BeforeClose = func(*pgx.Conn) { <-connSlots }
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 		if err != nil {
 			panic(fmt.Errorf("conformance: connect with search_path %s: %w", name, err))
