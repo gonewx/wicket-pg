@@ -73,7 +73,7 @@ const ciWorkflowPath = ".github/workflows/ci.yml"
 // either place must fail the suite: no tag may carry an rc directive.
 const (
 	wantGoDirective    = "1.27"
-	wantCIToolchainPin = "1.27.0"
+	wantCIToolchainPin = "1.27.5"
 
 	// Matched by prefix, never by exact version: pinning the assertion to a
 	// single action release meant a routine dependabot upgrade would skip

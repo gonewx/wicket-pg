@@ -19,11 +19,11 @@ flowchart TD
 
 | Job | 做什么 | 环境 |
 |---|---|---|
-| `lineage-gates` | 三项血缘门禁（版权头 / 零上游标注 / 中性提交信息） | Go `1.27.0` |
-| `build` | `go build ./...` + `go test ./...`（无库测试自动 skip） | Go `1.27.0`，`needs: lineage-gates` |
+| `lineage-gates` | 三项血缘门禁（版权头 / 零上游标注 / 中性提交信息） | Go `1.27.5` |
+| `build` | `go build ./...` + `go test ./...`（无库测试自动 skip） | Go `1.27.5`，`needs: lineage-gates` |
 | `conformance` | 两个步骤共用同一 PG：`Contract suites` 跑三组契约套件（grant 族 9 口 + session + keymgmt，7.1.0）；`E2E` 跑 `tests/e2e/` 真实库语义测试（直接列断言、000004 与 000007 回填等）。30 分钟超时 | `postgres:15` 至 `postgres:18` 各跑一遍（service 容器），`WICKET_PG_TEST_DATABASE_URL` 注入 |
 | `race` | `go test -race ./...`，带数据库 | `postgres:15` service 容器，45 分钟超时 |
-| `checks` | `go vet`、`golangci-lint` v2.16.0、`govulncheck` v1.9.0 | Go `1.27.0` |
+| `checks` | `go vet`、`golangci-lint` v2.16.0、`govulncheck` v1.9.0 | Go `1.27.5` |
 
 设计要点：
 
@@ -97,7 +97,7 @@ NO_PROXY="*" HTTP_PROXY="" HTTPS_PROXY="" gh api repos/gonewx/wicket-pg/releases
    运行带 warning「CHANGELOG.md has no [X.Y.Z] section」时，说明打 tag 时 CHANGELOG 未定版，Release 正文只有一行 CHANGELOG 链接：用 `gh release edit "$V" --notes-file ...` 手工补正文（tag 不可移动，不要为此重打 tag）。运行失败（如权限问题）时修正后在 Actions 页 Re-run 即可，workflow 幂等。
 
 7. **发版纪律**：
-   - **Go 版本标记两处形态不同且各自精确**：`go.mod` 的 `go 1.27` 是对下游的语言版本承诺（不带补丁号），`ci.yml` 的 `1.27.0` 是本仓构建环境 pin（取精确补丁版）。rc 已于 Go 1.27.0 发布后去除，`tests/e2e/ci_job_e2e_test.go` 分别精确比对两者，预发布值一律不得通过。
+   - **Go 版本标记两处形态不同且各自精确**：`go.mod` 的 `go 1.27` 是对下游的语言版本承诺（不带补丁号），`ci.yml` 的 `1.27.5` 是本仓构建环境 pin（取精确补丁版）。rc 已于 Go 1.27.0 发布后去除，`tests/e2e/ci_job_e2e_test.go` 分别精确比对两者，预发布值一律不得通过。
    - 已发布 tag 不可变：v0.1.0 因分发层分裂（proxy/sumdb 固定去 rc 旧内容，与 GitHub tag 分裂）**不可用**，默认 GOPROXY 消费者拉到的 v0.1.0 不可编译；v0.1.1 与 v0.1.2 可用但仍携带 rc directive——文档在 v0.1.x 线内只引用 v0.1.3（首个不携带 rc directive 的版本，也是与 wicket v0.1.x 组合时应停留的版本）；面向 wicket v0.27.0 的安装与升级引用 v0.6.0（2026-12-26 发布），宿主仍在 wicket v0.15.0 至 v0.17.0 时引用 v0.5.0（2026-11-27 已发布），宿主仍在 wicket v0.10.0 至 v0.12.0 时引用 v0.4.0（2026-11-22 已发布），仍在 wicket v0.8.0 时引用 v0.3.0（v0.3.0 新增 PAR 与 DCR store；v0.2.0 的升级说明建议升级前对各 store 调用 `RemoveExpired`，会删除 v0.1.x 签发的刷新令牌，已由 v0.2.1 更正，v0.3.0 沿用更正后的说明）。
    - 提交信息保持功能中性（门禁扫全量 git 历史）。
 
