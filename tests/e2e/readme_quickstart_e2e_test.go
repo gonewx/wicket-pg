@@ -28,14 +28,10 @@ import (
 
 const readmePath = "README.md"
 
-// wantReleaseVersion is the release this README documents: v0.5.0, which
-// requires wicket v0.15.0 (suite version 6.0.0), adds migration 000007 and
-// implements the version-guarded device flow / CIBA updates,
-// TakeByDeviceCode, RenewSession and TouchSession. v0.4.0 is the last
-// release for wicket v0.10.0, v0.3.0 the last for wicket v0.8.0. Hosts
-// still on wicket v0.1.x keep v0.1.3, which the upgrade section names
-// separately.
-const wantReleaseVersion = "v0.5.0"
+// wantReleaseVersion is the release this README documents: v0.6.0, which
+// requires wicket v0.27.0 (suite version 7.1.0). Hosts on an older wicket
+// keep an earlier release, which the Prerequisites section names.
+const wantReleaseVersion = "v0.6.0"
 
 // TestE2EReadmeInstallCommandPinsRealModule verifies AC-1: the install
 // command uses the GOWORK=off form (the external workspace would otherwise

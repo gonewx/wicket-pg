@@ -4,7 +4,9 @@ All notable changes to this project are documented in this file; releases before
 
 ## [Unreleased]
 
-This version targets wicket v0.27.0 (contract suite 7.1.0) and requires it. 0.5.0 does not build with wicket v0.18.0 or later.
+## [0.6.0] - 2026-12-26
+
+This release targets wicket v0.27.0 (contract suite 7.1.0) and requires it. 0.5.0 does not build with wicket v0.18.0 or later; hosts that stay on wicket v0.15.0 through v0.17.0 keep using it.
 
 ### Upgrading from 0.5.0
 
@@ -156,7 +158,8 @@ Releases for the wicket v0.1.x line. Published tags are immutable, so these note
 - **0.1.1 and 0.1.2 - 2026-08-08**: usable, but they carry the prerelease go directive `go 1.27rc1`.
 - **0.1.0 - 2026-08-08**: do not use. Fetched through the default Go module proxy it does not build, because the content served by the proxy and checksum database differs from the repository tag.
 
-[Unreleased]: https://github.com/gonewx/wicket-pg/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/gonewx/wicket-pg/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/gonewx/wicket-pg/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gonewx/wicket-pg/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gonewx/wicket-pg/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/gonewx/wicket-pg/compare/v0.2.1...v0.3.0

@@ -54,8 +54,8 @@ WICKET_PG_TEST_DATABASE_URL=... GOWORK=off go test ./tests/e2e/...          # = 
 4. **打 tag**（轻量 tag）：
 
 ```bash
-git tag v0.5.0
-git push origin v0.5.0
+git tag v0.6.0
+git push origin v0.6.0
 ```
 
 5. **取用验证**（tag push 后立即执行）：在仓外空目录，用默认 GOPROXY（`proxy.golang.org`）与 checksum 数据库、本地工具链和全新的模块缓存，按消费者方式 `go get` 新 tag 并编译一个引用 `store` 与 `migrations` 的 main 包。本机 `go env GOPROXY` 若为镜像（如 `goproxy.cn`），必须按下面显式覆盖；`GOPRIVATE` / `GONOPROXY` / `GONOSUMDB` 一并置空，否则验证会绕过 proxy 与 sumdb，测不到分发层问题。v0.1.0 的分发层分裂正是缺少这一步的结果。整段在子 shell 中执行，`cd` 与环境变量不会泄漏到当前 shell，任一步失败即停止：
@@ -63,7 +63,7 @@ git push origin v0.5.0
 ```bash
 (
   set -e
-  V=v0.5.0; WICKET=v0.15.0
+  V=v0.6.0; WICKET=v0.27.0
   D=$(mktemp -d); trap 'chmod -R u+w "$D" 2>/dev/null; rm -rf "$D"' EXIT
   mkdir -p "$D/mod" "$D/cache" && cd "$D/mod"
   export GOWORK=off GOTOOLCHAIN=local GOFLAGS= \
@@ -83,12 +83,12 @@ git push origin v0.5.0
 )
 ```
 
-   任一步失败：先上报，不重打、不移动、不删除 tag；修正只能通过发新补丁版本（如 v0.5.1）完成。
+   任一步失败：先上报，不重打、不移动、不删除 tag；修正只能通过发新补丁版本（如 v0.6.1）完成。
 
 6. **确认 GitHub Release 已自动创建**：推送 `vX.Y.Z` tag 会触发 `.github/workflows/release.yml`，它取该 tag 提交上 `CHANGELOG.md` 的 `## [X.Y.Z]` 段落（到下一个 `## ` 标题为止，去掉底部链接定义行）作为正文创建 Release；只有语义版本最高的 tag 标为 Latest。**不要再手工 `gh release create`**：workflow 发现 Release 已存在会直接跳过，手工先建会与之抢跑，正文也可能与 CHANGELOG 不一致。推 tag 后到 Actions 页确认 `release` 运行成功，并核对 Release 与 Latest：
 
 ```bash
-V=v0.5.0
+V=v0.6.0
 NO_PROXY="*" HTTP_PROXY="" HTTPS_PROXY="" gh run list -R gonewx/wicket-pg --workflow release.yml -L 3
 NO_PROXY="*" HTTP_PROXY="" HTTPS_PROXY="" gh release view "$V" -R gonewx/wicket-pg
 NO_PROXY="*" HTTP_PROXY="" HTTPS_PROXY="" gh api repos/gonewx/wicket-pg/releases/latest -q .tag_name
@@ -98,7 +98,7 @@ NO_PROXY="*" HTTP_PROXY="" HTTPS_PROXY="" gh api repos/gonewx/wicket-pg/releases
 
 7. **发版纪律**：
    - **Go 版本标记两处形态不同且各自精确**：`go.mod` 的 `go 1.27` 是对下游的语言版本承诺（不带补丁号），`ci.yml` 的 `1.27.0` 是本仓构建环境 pin（取精确补丁版）。rc 已于 Go 1.27.0 发布后去除，`tests/e2e/ci_job_e2e_test.go` 分别精确比对两者，预发布值一律不得通过。
-   - 已发布 tag 不可变：v0.1.0 因分发层分裂（proxy/sumdb 固定去 rc 旧内容，与 GitHub tag 分裂）**不可用**，默认 GOPROXY 消费者拉到的 v0.1.0 不可编译；v0.1.1 与 v0.1.2 可用但仍携带 rc directive——文档在 v0.1.x 线内只引用 v0.1.3（首个不携带 rc directive 的版本，也是与 wicket v0.1.x 组合时应停留的版本）；面向 wicket v0.15.0 的安装与升级引用 v0.5.0（2026-11-27 已发布），宿主仍在 wicket v0.10.0 至 v0.12.0 时引用 v0.4.0（2026-11-22 已发布），仍在 wicket v0.8.0 时引用 v0.3.0（v0.3.0 新增 PAR 与 DCR store；v0.2.0 的升级说明建议升级前对各 store 调用 `RemoveExpired`，会删除 v0.1.x 签发的刷新令牌，已由 v0.2.1 更正，v0.3.0 沿用更正后的说明）。
+   - 已发布 tag 不可变：v0.1.0 因分发层分裂（proxy/sumdb 固定去 rc 旧内容，与 GitHub tag 分裂）**不可用**，默认 GOPROXY 消费者拉到的 v0.1.0 不可编译；v0.1.1 与 v0.1.2 可用但仍携带 rc directive——文档在 v0.1.x 线内只引用 v0.1.3（首个不携带 rc directive 的版本，也是与 wicket v0.1.x 组合时应停留的版本）；面向 wicket v0.27.0 的安装与升级引用 v0.6.0（2026-12-26 发布），宿主仍在 wicket v0.15.0 至 v0.17.0 时引用 v0.5.0（2026-11-27 已发布），宿主仍在 wicket v0.10.0 至 v0.12.0 时引用 v0.4.0（2026-11-22 已发布），仍在 wicket v0.8.0 时引用 v0.3.0（v0.3.0 新增 PAR 与 DCR store；v0.2.0 的升级说明建议升级前对各 store 调用 `RemoveExpired`，会删除 v0.1.x 签发的刷新令牌，已由 v0.2.1 更正，v0.3.0 沿用更正后的说明）。
    - 提交信息保持功能中性（门禁扫全量 git 历史）。
 
 ## 四、远端操作注意事项
@@ -115,11 +115,11 @@ NO_PROXY="*" HTTP_PROXY="" HTTPS_PROXY="" gh <command>
 
 本仓是库不是服务，无 Dockerfile / K8s 清单——「部署」即宿主集成：
 
-1. 宿主 `GOWORK=off go get github.com/gonewx/wicket-pg@v0.5.0`（要求 wicket v0.15.0；宿主仍在 wicket v0.10.0 至 v0.12.0 时停留在 v0.4.0，仍在 wicket v0.8.0 时停留在 v0.3.0，仍在 wicket v0.1.x 时停留在 v0.1.3）；
+1. 宿主 `GOWORK=off go get github.com/gonewx/wicket-pg@v0.6.0`（要求 wicket v0.27.0；宿主仍在 wicket v0.15.0 至 v0.17.0 时停留在 v0.5.0，宿主仍在 wicket v0.10.0 至 v0.12.0 时停留在 v0.4.0，仍在 wicket v0.8.0 时停留在 v0.3.0，仍在 wicket v0.1.x 时停留在 v0.1.3）；
 2. 启动序列中调用 `migrations.Up(ctx, pool)`（幂等）；
 3. 构造九个 store 注入 wicket（开启 wicket 的 PAR 特性时再加 `PushedAuthorizationRequestStore`；开启动态客户端注册或依赖它的特性时再加 `ClientRegistrationStore`，经 `ServerConfig.SetClientRegistrationStore` 注入，它同时实现 `storage.ClientOriginLookup` 并服务全部客户端读取，与 `SetClientStore` / `SetClients` / `SetClientsProvider` 互斥；全开共十一个。这两个 store 自 v0.3.0 起提供，开启 DCR 前须先预置既有客户端，见下文「开启 DCR 前预置既有客户端」），装配期调用各 store 的 `ConformsTo()` 分别与对应套件的 `SuiteVersion` 常量比对（`storagetest` / `sessiontest` / `keymgmttest`，当前均为 6.0.0；不要硬编码字面量）。比对不相等说明本适配器未在宿主所用的 wicket 套件版本上验证过（v0.5.0 及更早版本恒相等，见 `docs/api-contracts.md` 第五节）。
 
-已在跑 v0.5.0 的宿主升级到下一版本（待发布，要求 wicket v0.27.0，先读 wicket CHANGELOG 的 `[0.16.0]` 至 `[0.27.0]`）：
+已在跑 v0.5.0 的宿主升级到 v0.6.0（要求 wicket v0.27.0，先读 wicket CHANGELOG 的 `[0.16.0]` 至 `[0.27.0]`）：
 
 1. **先停掉所有 v0.5.0 实例，再执行 `migrations.Up(ctx, pool)` 应用 000008**。它给授权码、刷新令牌、引用令牌、设备码、CIBA 请求五张表加用户列与索引，并在同一事务内从载荷回填。之后由 v0.5.0 写入的行没有用户列，按用户撤销会漏掉它们，而且不报错。
 2. **大表在维护窗口内执行**，可先用 `RemoveExpired` 回收过期记录（从 v0.1.x 来的宿主，完成 6.4 之前不要对刷新令牌这样做）。
