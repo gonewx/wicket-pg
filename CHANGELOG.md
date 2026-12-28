@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file; releases before
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
+The stores and the schema are unchanged from 0.6.0, and there is no migration.
+
+### Changed
+
+- Requires wicket v0.30.0 (0.6.0 requires v0.27.0). The contract suites are still 7.1.0. Read wicket's CHANGELOG, sections `[0.28.0]` through `[0.30.0]`, before upgrading: v0.29.0 has breaking changes. To stay on an earlier wicket, keep 0.6.0.
+- This raises the indirect dependency `golang.org/x/crypto` to v0.59.0. Vulnerability scanners reported four issues in SSH and OpenPGP packages of the earlier version, which this module does not use.
+
+### Documentation
+
+- The README and the deployment guide state that sessions must be read from the primary, and which deployments break this. It matters from wicket v0.29.0, which no longer writes to the session on every request.
+- The comment in `go.mod` no longer names an outdated wicket version.
+
 ## [0.6.0] - 2026-12-26
 
 This release targets wicket v0.27.0 (contract suite 7.1.0) and requires it. 0.5.0 does not build with wicket v0.18.0 or later; hosts that stay on wicket v0.15.0 through v0.17.0 keep using it.
@@ -158,7 +172,8 @@ Releases for the wicket v0.1.x line. Published tags are immutable, so these note
 - **0.1.1 and 0.1.2 - 2026-08-08**: usable, but they carry the prerelease go directive `go 1.27rc1`.
 - **0.1.0 - 2026-08-08**: do not use. Fetched through the default Go module proxy it does not build, because the content served by the proxy and checksum database differs from the repository tag.
 
-[Unreleased]: https://github.com/gonewx/wicket-pg/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/gonewx/wicket-pg/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/gonewx/wicket-pg/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gonewx/wicket-pg/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gonewx/wicket-pg/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gonewx/wicket-pg/compare/v0.3.0...v0.4.0

@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-    subgraph wicket["wicket（端口定义方，只读依赖 v0.27.0）"]
+    subgraph wicket["wicket（端口定义方，只读依赖 v0.30.0）"]
         P1["storage 端口族<br/>AuthorizationCodeStore 等九口<br/>+ ClientOriginLookup"]
         P2["session.Store"]
         P3["keymgmt.RecordStore"]
@@ -169,5 +169,5 @@ flowchart LR
 
 ## 八、依赖与演进
 
-- 依赖树全部是已发布版本（wicket v0.27.0、pgx v5.13.0、yaml.v3 测试用），无 go.work 搭桥。
+- 依赖树全部是已发布版本（wicket v0.30.0、pgx v5.13.0、yaml.v3 测试用），无 go.work 搭桥。
 - 已识别风险（deferred-work 留档）：`schema_migrations` 表名与 golang-migrate 默认表同名冲突。`go 1.27rc1` directive 对 dependabot/gopls 的生态摩擦已消除（Go 1.27.0 发布后两处去 rc，2026-08-21）。

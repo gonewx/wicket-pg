@@ -28,10 +28,10 @@ import (
 
 const readmePath = "README.md"
 
-// wantReleaseVersion is the release this README documents: v0.6.0, which
-// requires wicket v0.27.0 (suite version 7.1.0). Hosts on an older wicket
+// wantReleaseVersion is the release this README documents: v0.7.0, which
+// requires wicket v0.30.0 (suite version 7.1.0). Hosts on an older wicket
 // keep an earlier release, which the Prerequisites section names.
-const wantReleaseVersion = "v0.6.0"
+const wantReleaseVersion = "v0.7.0"
 
 // TestE2EReadmeInstallCommandPinsRealModule verifies AC-1: the install
 // command uses the GOWORK=off form (the external workspace would otherwise

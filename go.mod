@@ -2,15 +2,14 @@ module github.com/gonewx/wicket-pg
 
 go 1.27
 
-// This module requires the published wicket module at v0.15.0 — the newest
-// released version at release time, per this repo's release discipline. All
-// three contract suites it ships (storagetest, sessiontest, keymgmttest)
-// report SuiteVersion 6.0.0, and every store's ConformsTo returns those
-// constants. Port sentinel errors and suite entry points are imported from
-// wicket; this module never redefines them.
+// This module requires a published wicket release, and its stores pass the
+// three contract suites that release ships (storagetest, sessiontest,
+// keymgmttest). The suite version they were verified against is
+// verifiedSuiteVersion in store/base.go. Port sentinel errors and suite entry
+// points are imported from wicket; this module never redefines them.
 
 require (
-	github.com/gonewx/wicket v0.27.0
+	github.com/gonewx/wicket v0.30.0
 	github.com/jackc/pgx/v5 v5.13.0
 	gopkg.in/yaml.v3 v3.0.1
 )
@@ -41,9 +40,9 @@ require (
 	github.com/tidwall/match v1.1.1 // indirect
 	github.com/tidwall/pretty v1.2.0 // indirect
 	github.com/valyala/fastjson v1.6.10 // indirect
-	golang.org/x/crypto v0.54.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.41.0 // indirect
+	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	gopkg.in/ini.v1 v1.67.0 // indirect
 )

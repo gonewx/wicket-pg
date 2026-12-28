@@ -10,7 +10,7 @@
 | `migrations` | `github.com/gonewx/wicket-pg/migrations` | schema 迁移入口 |
 | `tests/conformance` | `github.com/gonewx/wicket-pg/tests/conformance` | 契约套件接入（测试用，宿主一般不需要） |
 
-依赖：`github.com/gonewx/wicket v0.27.0`（三套契约套件 `SuiteVersion` 均为 `7.1.0`；按用户移除的 10 个方法自 v0.18.0 起进入端口；`session.Store` 的 `RenewSession` / `TouchSession` 自 v0.15.0 起进入端口；`DeviceFlowStore.TakeByDeviceCode` 与设备流 / CIBA 更新方法的 `expectedVersion` 参数自 v0.13.0 起；`RemoveOnlineRefreshTokensBySession` 自 v0.10.0 起进入端口；`TakeAuthorizationCode` 与 7 个 ByClient / BySession 方法自 wicket v0.5.0 起进入端口，`RemoveDeviceCodesBySession` 与可选端口 `storage.PushedAuthorizationRequestStore` 自 v0.8.0 起；`storage.ClientRegistrationStore` 与 `storage.ClientOriginLookup` 自 v0.5.0 起进入端口，v0.8.0 的动态客户端注册特性起要求显式注入）、`github.com/jackc/pgx/v5 v5.13.0`。
+依赖：`github.com/gonewx/wicket v0.30.0`（三套契约套件 `SuiteVersion` 均为 `7.1.0`；按用户移除的 10 个方法自 v0.18.0 起进入端口；`session.Store` 的 `RenewSession` / `TouchSession` 自 v0.15.0 起进入端口；`DeviceFlowStore.TakeByDeviceCode` 与设备流 / CIBA 更新方法的 `expectedVersion` 参数自 v0.13.0 起；`RemoveOnlineRefreshTokensBySession` 自 v0.10.0 起进入端口；`TakeAuthorizationCode` 与 7 个 ByClient / BySession 方法自 wicket v0.5.0 起进入端口，`RemoveDeviceCodesBySession` 与可选端口 `storage.PushedAuthorizationRequestStore` 自 v0.8.0 起；`storage.ClientRegistrationStore` 与 `storage.ClientOriginLookup` 自 v0.5.0 起进入端口，v0.8.0 的动态客户端注册特性起要求显式注入）、`github.com/jackc/pgx/v5 v5.13.0`。
 
 ## 二、store 包
 
@@ -243,7 +243,7 @@ func Down(ctx context.Context, pool *pgxpool.Pool) error  // 逆序回滚已应�
 | `SessionStore` | `"7.1.0"`，与 `sessiontest.SuiteVersion` 比对 |
 | `KeyRecordStore` | `"7.1.0"`，与 `keymgmttest.SuiteVersion` 比对 |
 
-返回值是本模块的常量 `verifiedSuiteVersion`，即本仓已通过的套件版本；wicket v0.27.0 下三套件同步为 `7.1.0`（wicket 自 v0.3.0 起让三套件版本同步递进；v0.10.0 因 `storage.RefreshTokenStore` 新增方法从 3.0.0 递进到 4.0.0，v0.13.0 因设备流 / CIBA 端口改签名递进到 5.0.0，v0.15.0 因 `session.Store` 新增方法递进到 6.0.0；本仓没有面向 5.0.0 的发布）。宿主在装配期分别与对应套件的 `SuiteVersion` 比对。宿主引入更新的 wicket 时两者会不相等，说明本适配器尚未在该套件版本上验证过（v0.5.0 及更早版本直接返回套件常量，该比对恒成立）。
+返回值是本模块的常量 `verifiedSuiteVersion`，即本仓已通过的套件版本；wicket v0.30.0 下三套件同步为 `7.1.0`（wicket 自 v0.3.0 起让三套件版本同步递进；v0.10.0 因 `storage.RefreshTokenStore` 新增方法从 3.0.0 递进到 4.0.0，v0.13.0 因设备流 / CIBA 端口改签名递进到 5.0.0，v0.15.0 因 `session.Store` 新增方法递进到 6.0.0；本仓没有面向 5.0.0 的发布）。宿主在装配期分别与对应套件的 `SuiteVersion` 比对。宿主引入更新的 wicket 时两者会不相等，说明本适配器尚未在该套件版本上验证过（v0.5.0 及更早版本直接返回套件常量，该比对恒成立）。
 
 ## 六、宿主集成最小示例（完整见 README.md）
 
